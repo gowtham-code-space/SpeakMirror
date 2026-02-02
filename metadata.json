@@ -1,0 +1,7 @@
+{
+  "name": "SpeakMirror",
+  "description": "A personal voice analytics coach that records, transcribes, and provides AI-driven feedback on your speaking confidence and grammar.",
+  "requestFramePermissions": [
+    "microphone"
+  ]
+}

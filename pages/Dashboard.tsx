@@ -1,0 +1,433 @@
+import React, { useMemo, useState, useEffect } from 'react';
+import { SessionData, AppView, UserProfile } from '../types';
+import { PlusCircle, TrendingUp, Video, Clock, Zap, Calendar, Award, ChevronDown } from 'lucide-react';
+import { getSessions, loadSessionMedia } from '../services/storageService';
+
+type DateFilter = 'today' | 'week' | 'month' | 'year' | 'custom';
+
+interface DashboardProps {
+  user: UserProfile;
+  setView: (view: AppView) => void;
+  onSelectSession: (session: SessionData) => void;
+}
+
+const Dashboard: React.FC<DashboardProps> = ({ user, setView, onSelectSession }) => {
+  const sessions = getSessions();
+  
+  // Debug: Log session durations
+  useEffect(() => {
+    if (sessions.length > 0) {
+      console.log('=== DASHBOARD SESSIONS DEBUG ===');
+      sessions.forEach((s, i) => {
+        console.log(`Session ${i + 1}:`, {
+          id: s.id,
+          duration: s.duration,
+          startTime: s.startTime,
+          endTime: s.endTime,
+          language: s.language
+        });
+      });
+      console.log('================================');
+    }
+  }, [sessions]);
+  const [dateFilter, setDateFilter] = useState<DateFilter>('week');
+  const [customStartDate, setCustomStartDate] = useState('');
+  const [customEndDate, setCustomEndDate] = useState('');
+  const [showCustomDatePicker, setShowCustomDatePicker] = useState(false);
+  
+  // Filter sessions based on date range
+  const filteredSessions = useMemo(() => {
+    const now = new Date();
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    
+    return sessions.filter(session => {
+      const sessionDate = new Date(session.startTime || session.date);
+      
+      switch (dateFilter) {
+        case 'today':
+          return sessionDate >= today;
+        
+        case 'week':
+          const weekAgo = new Date(today);
+          weekAgo.setDate(weekAgo.getDate() - 7);
+          return sessionDate >= weekAgo;
+        
+        case 'month':
+          const monthAgo = new Date(today);
+          monthAgo.setMonth(monthAgo.getMonth() - 1);
+          return sessionDate >= monthAgo;
+        
+        case 'year':
+          const yearAgo = new Date(today);
+          yearAgo.setFullYear(yearAgo.getFullYear() - 1);
+          return sessionDate >= yearAgo;
+        
+        case 'custom':
+          if (!customStartDate && !customEndDate) return true;
+          const start = customStartDate ? new Date(customStartDate) : new Date(0);
+          const end = customEndDate ? new Date(customEndDate) : new Date();
+          end.setHours(23, 59, 59, 999); // Include full end day
+          return sessionDate >= start && sessionDate <= end;
+        
+        default:
+          return true;
+      }
+    });
+  }, [sessions, dateFilter, customStartDate, customEndDate]);
+  
+  // Calculate accurate stats based on filtered sessions
+  const stats = useMemo(() => {
+    const totalSessions = filteredSessions.length;
+    const avgConfidence = totalSessions > 0 
+      ? Math.round(filteredSessions.reduce((acc, s) => acc + s.metrics.confidenceScore, 0) / totalSessions)
+      : 0;
+    
+    const avgClarity = totalSessions > 0
+      ? Math.round(filteredSessions.reduce((acc, s) => acc + s.metrics.clarityScore, 0) / totalSessions)
+      : 0;
+    
+    // Calculate total minutes from valid durations only
+    const totalSeconds = filteredSessions.reduce((acc, s) => {
+      const dur = s.duration > 0 ? s.duration : 0;
+      return acc + dur;
+    }, 0);
+    const totalMinutes = Math.floor(totalSeconds / 60);
+    
+    const totalWords = filteredSessions.reduce((acc, s) => 
+      acc + (s.metrics.wordsSpoken || 0), 0
+    );
+    
+    // Calculate streak (consecutive days with sessions) - always use all sessions for streak
+    const allSessionDates = sessions
+      .map(s => new Date(s.date).toDateString())
+      .filter((date, idx, arr) => arr.indexOf(date) === idx)
+      .sort((a, b) => new Date(b).getTime() - new Date(a).getTime());
+    
+    let currentStreak = 0;
+    const today = new Date().toDateString();
+    const yesterday = new Date(Date.now() - 86400000).toDateString();
+    
+    if (allSessionDates.includes(today) || allSessionDates.includes(yesterday)) {
+      currentStreak = 1;
+      for (let i = 1; i < allSessionDates.length; i++) {
+        const prevDate = new Date(allSessionDates[i - 1]);
+        const currDate = new Date(allSessionDates[i]);
+        const diffDays = Math.floor((prevDate.getTime() - currDate.getTime()) / 86400000);
+        if (diffDays === 1) {
+          currentStreak++;
+        } else {
+          break;
+        }
+      }
+    }
+    
+    return { totalSessions, avgConfidence, avgClarity, totalMinutes, totalWords, currentStreak };
+  }, [filteredSessions, sessions]);
+
+  // Format date in IST
+  const formatDateIST = (dateStr: string) => {
+    const date = new Date(dateStr);
+    return date.toLocaleString('en-IN', {
+      timeZone: 'Asia/Kolkata',
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit'
+    });
+  };
+
+  return (
+    <div className="space-y-8 animate-fade-in">
+      {/* Welcome Section with SaaS-style gradient */}
+      <div className="relative overflow-hidden bg-gradient-to-br from-indigo-600 via-indigo-500 to-purple-600 rounded-2xl lg:rounded-3xl p-6 lg:p-8 text-white shadow-2xl">
+        <div className="absolute top-0 right-0 w-32 lg:w-64 h-32 lg:h-64 bg-white/10 rounded-full blur-3xl"></div>
+        <div className="absolute bottom-0 left-0 w-24 lg:w-48 h-24 lg:h-48 bg-purple-400/20 rounded-full blur-2xl"></div>
+        
+        <div className="relative z-10 flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4 lg:gap-0">
+          <div>
+            <h1 className="text-2xl lg:text-4xl font-bold mb-2">Welcome back, {user.name}! 👋</h1>
+            <p className="text-indigo-100 text-sm lg:text-lg">Track your language mastery journey with AI-powered insights</p>
+          </div>
+          <button
+            onClick={() => {
+              setView(AppView.RECORDING);
+            }}
+            className="flex items-center gap-2 bg-white hover:bg-indigo-50 text-indigo-600 px-5 lg:px-6 py-2.5 lg:py-3 rounded-full font-semibold transition-all shadow-lg hover:shadow-xl hover:scale-105 transform text-sm lg:text-base whitespace-nowrap"
+          >
+            <Video size={18} className="lg:w-5 lg:h-5" />
+            <span className="hidden sm:inline">Start Recording</span>
+            <span className="sm:hidden">Record</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Stats Cards with improved design */}
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+        <div className="bg-gradient-to-br from-blue-50 to-blue-100 p-6 rounded-2xl shadow-sm border border-blue-200 hover:shadow-md transition-shadow">
+          <div className="flex items-center justify-between mb-3">
+            <div className="p-3 bg-blue-500 text-white rounded-xl shadow-lg">
+              <Video size={24} />
+            </div>
+            <span className="text-2xl font-bold text-blue-900">{stats.totalSessions}</span>
+          </div>
+          <p className="text-sm text-blue-700 font-semibold">
+            {dateFilter === 'today' ? 'Today' :
+             dateFilter === 'week' ? 'This Week' :
+             dateFilter === 'month' ? 'This Month' :
+             dateFilter === 'year' ? 'This Year' :
+             'Selected Range'}
+          </p>
+          <p className="text-xs text-blue-600 mt-1">{stats.totalMinutes} minutes practiced</p>
+        </div>
+
+        <div className="bg-gradient-to-br from-green-50 to-emerald-100 p-6 rounded-2xl shadow-sm border border-green-200 hover:shadow-md transition-shadow">
+          <div className="flex items-center justify-between mb-3">
+            <div className="p-3 bg-green-500 text-white rounded-xl shadow-lg">
+              <TrendingUp size={24} />
+            </div>
+            <span className="text-2xl font-bold text-green-900">{stats.avgConfidence}%</span>
+          </div>
+          <p className="text-sm text-green-700 font-semibold">Avg Confidence</p>
+          <p className="text-xs text-green-600 mt-1">Clarity: {stats.avgClarity}%</p>
+        </div>
+
+        <div className="bg-gradient-to-br from-purple-50 to-purple-100 p-6 rounded-2xl shadow-sm border border-purple-200 hover:shadow-md transition-shadow">
+          <div className="flex items-center justify-between mb-3">
+            <div className="p-3 bg-purple-500 text-white rounded-xl shadow-lg">
+              <Zap size={24} />
+            </div>
+            <span className="text-2xl font-bold text-purple-900">{stats.currentStreak}</span>
+          </div>
+          <p className="text-sm text-purple-700 font-semibold">Day Streak</p>
+          <p className="text-xs text-purple-600 mt-1">Keep it going! 🔥</p>
+        </div>
+
+        <div className="bg-gradient-to-br from-amber-50 to-orange-100 p-6 rounded-2xl shadow-sm border border-amber-200 hover:shadow-md transition-shadow">
+          <div className="flex items-center justify-between mb-3">
+            <div className="p-3 bg-amber-500 text-white rounded-xl shadow-lg">
+              <Award size={24} />
+            </div>
+            <span className="text-2xl font-bold text-amber-900">{stats.totalWords}</span>
+          </div>
+          <p className="text-sm text-amber-700 font-semibold">Words Spoken</p>
+          <p className="text-xs text-amber-600 mt-1">
+            {dateFilter === 'today' ? 'Today' :
+             dateFilter === 'week' ? 'This week' :
+             dateFilter === 'month' ? 'This month' :
+             dateFilter === 'year' ? 'This year' :
+             'In range'}
+          </p>
+        </div>
+      </div>
+
+      {/* Recent History */}
+      <div>
+        <div className="flex justify-between items-center mb-6">
+          <h2 className="text-2xl font-bold text-slate-900">Session History</h2>
+          <button 
+            onClick={() => setView(AppView.PROGRESS)} 
+            className="text-indigo-600 text-sm font-semibold hover:text-indigo-700 hover:underline flex items-center gap-1"
+          >
+            View All History →
+          </button>
+        </div>
+
+        {/* Date Filter Tabs */}
+        <div className="mb-6 bg-white rounded-2xl p-2 shadow-sm border border-slate-200">
+          <div className="flex flex-wrap gap-2">
+            <button
+              onClick={() => { setDateFilter('today'); setShowCustomDatePicker(false); }}
+              className={`px-4 py-2 rounded-xl text-sm font-semibold transition-all ${
+                dateFilter === 'today' 
+                  ? 'bg-indigo-600 text-white shadow-md' 
+                  : 'text-slate-600 hover:bg-slate-50'
+              }`}
+            >
+              Today
+            </button>
+            <button
+              onClick={() => { setDateFilter('week'); setShowCustomDatePicker(false); }}
+              className={`px-4 py-2 rounded-xl text-sm font-semibold transition-all ${
+                dateFilter === 'week' 
+                  ? 'bg-indigo-600 text-white shadow-md' 
+                  : 'text-slate-600 hover:bg-slate-50'
+              }`}
+            >
+              This Week
+            </button>
+            <button
+              onClick={() => { setDateFilter('month'); setShowCustomDatePicker(false); }}
+              className={`px-4 py-2 rounded-xl text-sm font-semibold transition-all ${
+                dateFilter === 'month' 
+                  ? 'bg-indigo-600 text-white shadow-md' 
+                  : 'text-slate-600 hover:bg-slate-50'
+              }`}
+            >
+              This Month
+            </button>
+            <button
+              onClick={() => { setDateFilter('year'); setShowCustomDatePicker(false); }}
+              className={`px-4 py-2 rounded-xl text-sm font-semibold transition-all ${
+                dateFilter === 'year' 
+                  ? 'bg-indigo-600 text-white shadow-md' 
+                  : 'text-slate-600 hover:bg-slate-50'
+              }`}
+            >
+              This Year
+            </button>
+            <button
+              onClick={() => { setDateFilter('custom'); setShowCustomDatePicker(!showCustomDatePicker); }}
+              className={`px-4 py-2 rounded-xl text-sm font-semibold transition-all flex items-center gap-2 ${
+                dateFilter === 'custom' 
+                  ? 'bg-indigo-600 text-white shadow-md' 
+                  : 'text-slate-600 hover:bg-slate-50'
+              }`}
+            >
+              <Calendar size={16} />
+              Custom Range
+              <ChevronDown size={16} className={`transition-transform ${showCustomDatePicker ? 'rotate-180' : ''}`} />
+            </button>
+          </div>
+          
+          {/* Custom Date Picker */}
+          {showCustomDatePicker && (
+            <div className="mt-4 p-4 bg-slate-50 rounded-xl border border-slate-200">
+              <div className="flex flex-wrap gap-4 items-end">
+                <div className="flex-1 min-w-[200px]">
+                  <label className="block text-xs font-semibold text-slate-600 mb-2">From Date</label>
+                  <input
+                    type="date"
+                    value={customStartDate}
+                    onChange={(e) => setCustomStartDate(e.target.value)}
+                    className="w-full px-4 py-2 rounded-lg border border-slate-300 focus:ring-2 focus:ring-indigo-500 outline-none"
+                  />
+                </div>
+                <div className="flex-1 min-w-[200px]">
+                  <label className="block text-xs font-semibold text-slate-600 mb-2">To Date</label>
+                  <input
+                    type="date"
+                    value={customEndDate}
+                    onChange={(e) => setCustomEndDate(e.target.value)}
+                    className="w-full px-4 py-2 rounded-lg border border-slate-300 focus:ring-2 focus:ring-indigo-500 outline-none"
+                  />
+                </div>
+                <button
+                  onClick={() => {
+                    setCustomStartDate('');
+                    setCustomEndDate('');
+                  }}
+                  className="px-4 py-2 bg-slate-200 hover:bg-slate-300 text-slate-700 rounded-lg text-sm font-medium transition-colors"
+                >
+                  Clear
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {filteredSessions.length === 0 ? (
+          <div className="bg-gradient-to-br from-slate-50 to-slate-100 rounded-3xl p-16 text-center border-2 border-dashed border-slate-300">
+            <div className="inline-block p-6 bg-white rounded-full mb-6 shadow-lg">
+              <Video className="text-slate-400" size={48} />
+            </div>
+            <h3 className="text-2xl font-bold text-slate-900 mb-2">
+              {dateFilter === 'today' ? 'No sessions today' :
+               dateFilter === 'week' ? 'No sessions this week' :
+               dateFilter === 'month' ? 'No sessions this month' :
+               dateFilter === 'year' ? 'No sessions this year' :
+               'No sessions in selected range'}
+            </h3>
+            <p className="text-slate-600 max-w-md mx-auto mb-6">
+              Start your language learning journey by recording your first video session.
+              Get instant AI feedback on pronunciation, clarity, and confidence!
+            </p>
+            <button
+              onClick={() => setView(AppView.RECORDING)}
+              className="inline-flex items-center gap-2 bg-indigo-600 hover:bg-indigo-700 text-white px-6 py-3 rounded-full font-semibold transition-all shadow-lg"
+            >
+              <Video size={20} />
+              Record First Session
+            </button>
+          </div>
+        ) : (
+          <div className="space-y-3">
+            {filteredSessions.slice(0, 10).map((session) => {
+              const sessionDate = new Date(session.startTime || session.date);
+              // Use session.duration if it's valid (> 0), otherwise try to calculate from timestamps
+              let actualDuration = session.duration > 0 ? session.duration : 0;
+              
+              // Only calculate from timestamps if duration is still 0 and we have valid timestamps
+              if (actualDuration === 0 && session.startTime && session.endTime) {
+                const start = new Date(session.startTime).getTime();
+                const end = new Date(session.endTime).getTime();
+                const calculated = Math.floor((end - start) / 1000);
+                // Only use calculated if it's positive and reasonable (less than 24 hours)
+                if (calculated > 0 && calculated < 86400) {
+                  actualDuration = calculated;
+                }
+              }
+              
+              // Ensure duration is non-negative
+              actualDuration = Math.max(0, actualDuration);
+              const durationMins = Math.floor(actualDuration / 60);
+              const durationSecs = actualDuration % 60;
+              
+              return (
+                <div 
+                  key={session.id}
+                  onClick={async () => {
+                     const mediaUrl = await loadSessionMedia(session.id);
+                     onSelectSession({ ...session, videoUrl: mediaUrl, audioUrl: mediaUrl });
+                  }}
+                  className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm hover:shadow-lg hover:border-indigo-300 transition-all cursor-pointer group"
+                >
+                  <div className="flex justify-between items-center">
+                    <div className="flex items-center gap-4">
+                      <div className="h-14 w-14 rounded-xl bg-gradient-to-br from-indigo-500 to-purple-600 flex items-center justify-center text-white shadow-lg group-hover:scale-110 transition-transform">
+                        <Video size={24} />
+                      </div>
+                      <div>
+                        <h3 className="font-bold text-slate-900 text-lg">{session.language} Practice</h3>
+                        <div className="flex items-center gap-3 mt-1">
+                          <span className="text-sm text-slate-500 flex items-center gap-1">
+                            <Calendar size={14} />
+                            {formatDateIST(session.startTime || session.date)}
+                          </span>
+                          <span className="text-sm text-slate-500 flex items-center gap-1">
+                            <Clock size={14} />
+                            {durationMins > 0 ? `${durationMins}m ${durationSecs}s` : `${durationSecs}s`}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-6">
+                       <div className="text-center">
+                         <p className="text-xs text-slate-400 uppercase tracking-wide font-bold mb-1">Confidence</p>
+                         <p className="font-bold text-2xl text-slate-900">{session.metrics.confidenceScore}%</p>
+                       </div>
+                       <div className="text-center">
+                         <p className="text-xs text-slate-400 uppercase tracking-wide font-bold mb-1">Clarity</p>
+                         <p className="font-bold text-2xl text-slate-900">{session.metrics.clarityScore}%</p>
+                       </div>
+                       <div className={`px-4 py-2 rounded-xl text-sm font-bold shadow-sm ${
+                         session.metrics.confidenceScore >= 80 ? 'bg-green-100 text-green-700 border border-green-200' :
+                         session.metrics.confidenceScore >= 60 ? 'bg-yellow-100 text-yellow-700 border border-yellow-200' : 
+                         'bg-red-100 text-red-700 border border-red-200'
+                       }`}>
+                         {session.metrics.confidenceScore >= 80 ? '🎯 Excellent' : 
+                          session.metrics.confidenceScore >= 60 ? '📈 Good' : '💪 Keep Going'}
+                       </div>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};
+
+export default Dashboard;
