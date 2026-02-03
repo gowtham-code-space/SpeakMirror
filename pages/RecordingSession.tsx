@@ -252,7 +252,20 @@ const RecordingSession: React.FC<RecordingSessionProps> = ({ setView, onSessionC
 
     } catch (error) {
       console.error("Processing failed", error);
-      alert("AI Analysis failed. Please try again.");
+      
+      // More informative error handling
+      const errorMsg = error instanceof Error ? error.message : 'Unknown error';
+      
+      if (errorMsg.includes('timeout')) {
+        alert("⏱️ Analysis took too long. Try a shorter recording (under 5 minutes).");
+      } else if (errorMsg.includes('transcription')) {
+        alert("🎤 Transcription failed. Ensure clear audio and try again.");
+      } else if (errorMsg.includes('network')) {
+        alert("🌐 Network error. Check your connection and try again.");
+      } else {
+        alert("⚠️ AI Analysis failed. Your recording was saved. Try again or contact support.");
+      }
+      
       setIsProcessing(false);
     }
   };
