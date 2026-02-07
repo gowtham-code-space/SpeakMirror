@@ -113,15 +113,19 @@ const Progress: React.FC<ProgressProps> = ({ setView }) => {
       ? Math.round(filteredSessions.reduce((acc, s) => acc + s.metrics.clarityScore, 0) / totalSessions)
       : 0;
     
-    const totalMinutes = Math.floor(
-      filteredSessions.reduce((acc, s) => acc + s.duration, 0) / 60
-    );
+    const totalSeconds = filteredSessions.reduce((acc, s) => acc + s.duration, 0);
+    const totalHours = Math.floor(totalSeconds / 3600);
+    const totalMinutes = Math.floor((totalSeconds % 3600) / 60);
+    
+    const timeLabel = totalHours > 0 
+      ? `${totalHours} hr ${totalMinutes} min`
+      : `${totalMinutes} min`;
     
     const totalWords = filteredSessions.reduce((acc, s) => 
       acc + (s.metrics.wordsSpoken || 0), 0
     );
     
-    return { totalSessions, avgConfidence, avgClarity, totalMinutes, totalWords };
+    return { totalSessions, avgConfidence, avgClarity, totalMinutes, totalHours, timeLabel, totalWords };
   }, [filteredSessions]);
   
   // Sort by date (oldest first for graph)
@@ -269,7 +273,7 @@ const Progress: React.FC<ProgressProps> = ({ setView }) => {
             <span className="text-2xl font-bold text-blue-900">{stats.totalSessions}</span>
           </div>
           <p className="text-sm text-blue-700 font-semibold">Total Sessions</p>
-          <p className="text-xs text-blue-600 mt-1">{stats.totalMinutes} minutes</p>
+          <p className="text-xs text-blue-600 mt-1">{stats.timeLabel}</p>
         </div>
 
         <div className="bg-gradient-to-br from-green-50 to-emerald-100 p-6 rounded-2xl shadow-sm border border-green-200">

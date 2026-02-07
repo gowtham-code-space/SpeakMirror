@@ -98,6 +98,28 @@ export const getSessions = (): SessionData[] => {
   return data ? JSON.parse(data) : [];
 };
 
+// Delete a session by ID (removes from LocalStorage and IndexedDB)
+export const deleteSession = async (sessionId: string): Promise<void> => {
+  try {
+    // Remove from LocalStorage
+    const sessions = getSessions();
+    const updated = sessions.filter(s => s.id !== sessionId);
+    localStorage.setItem(SESSIONS_KEY, JSON.stringify(updated));
+    
+    // Remove media blob from IndexedDB
+    const db = await openDB();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      const store = tx.objectStore(STORE_NAME);
+      store.delete(sessionId);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  } catch (error) {
+    console.warn("Failed to delete session media", error);
+  }
+};
+
 // Load sessions from cloud and merge with local
 export const getSessionById = (id: string): SessionData | undefined => {
   const sessions = getSessions();

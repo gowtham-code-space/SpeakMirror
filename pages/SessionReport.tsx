@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { SessionData } from '../types';
-import { ArrowLeft, CheckCircle2, Zap, Clock, AlertTriangle, Layers, Mic2, Info, Calendar, Download } from 'lucide-react';
-import { getMediaBlob } from '../services/storageService';
+import { ArrowLeft, CheckCircle2, Zap, Clock, AlertTriangle, Layers, Mic2, Info, Calendar, Download, Trash2 } from 'lucide-react';
+import { getMediaBlob, deleteSession } from '../services/storageService';
 
 interface SessionReportProps {
   session: SessionData;
@@ -11,6 +11,7 @@ interface SessionReportProps {
 const SessionReport: React.FC<SessionReportProps> = ({ session, onBack }) => {
   const [activeSegmentId, setActiveSegmentId] = useState<number | null>(null);
   const [isDownloading, setIsDownloading] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
 
   const getScoreColor = (score: number) => {
     if (score >= 80) return 'text-emerald-600 bg-emerald-50 border-emerald-200';
@@ -42,9 +43,15 @@ const SessionReport: React.FC<SessionReportProps> = ({ session, onBack }) => {
   const formatDuration = (seconds: number) => {
     // Ensure non-negative duration
     const safeSecs = Math.max(0, Math.floor(seconds));
-    const mins = Math.floor(safeSecs / 60);
+    const hrs = Math.floor(safeSecs / 3600);
+    const mins = Math.floor((safeSecs % 3600) / 60);
     const secs = safeSecs % 60;
-    return mins > 0 ? `${mins}m ${secs}s` : `${secs}s`;
+    
+    const parts = [];
+    if (hrs > 0) parts.push(`${hrs} hr`);
+    if (mins > 0) parts.push(`${mins} min`);
+    if (secs > 0 || parts.length === 0) parts.push(`${secs} sec`);
+    return parts.join(' ');
   };
 
   // Calculate actual duration from timestamps if session.duration is 0 or invalid
@@ -98,6 +105,23 @@ const SessionReport: React.FC<SessionReportProps> = ({ session, onBack }) => {
     }
   };
 
+  const handleDelete = async () => {
+    if (!confirm('Are you sure you want to delete this session? This action cannot be undone.')) {
+      return;
+    }
+    
+    setIsDeleting(true);
+    try {
+      await deleteSession(session.id);
+      alert('Session deleted successfully!');
+      onBack(); // Go back to dashboard after deletion
+    } catch (error) {
+      console.error('Delete failed', error);
+      alert('Failed to delete session. Please try again.');
+      setIsDeleting(false);
+    }
+  };
+
   return (
     <div className="animate-fade-in pb-12 max-w-7xl mx-auto">
       {/* Enhanced Header with Video Player */}
@@ -125,15 +149,35 @@ const SessionReport: React.FC<SessionReportProps> = ({ session, onBack }) => {
                   </span>
                 </div>
               </div>
-              <button
-                onClick={handleDownload}
-                disabled={isDownloading}
-                className="flex items-center gap-2 bg-white/15 hover:bg-white/25 text-white px-4 py-2 rounded-full text-sm font-semibold transition-all disabled:opacity-50"
-                title="Download session video"
-              >
-                <Download size={16} />
-                {isDownloading ? 'Preparing...' : 'Download Video'}
-              </button>
+              <div className="flex gap-2">
+                <button
+                  onClick={handleDownload}
+                  disabled={isDownloading}
+                  className="flex items-center gap-2 bg-white/15 hover:bg-white/25 text-white px-4 py-2.5 rounded-full text-sm font-semibold transition-all disabled:opacity-50 hover:scale-105 shadow-lg"
+                  title="Download session video"
+                >
+                  <Download size={16} />
+                  {isDownloading ? 'Preparing...' : 'Download'}
+                </button>
+                <button
+                  onClick={handleDelete}
+                  disabled={isDeleting}
+                  className="flex items-center gap-2 bg-rose-500/30 hover:bg-rose-500/50 text-white px-4 py-2.5 rounded-full text-sm font-semibold transition-all disabled:opacity-50 hover:scale-105 shadow-lg group/del"
+                  title="Delete session permanently"
+                >
+                  {isDeleting ? (
+                    <>
+                      <div className="animate-spin rounded-full h-4 w-4 border-2 border-white border-t-transparent"></div>
+                      <span>Deleting...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Trash2 size={16} className="group-hover/del:animate-pulse" />
+                      <span>Delete</span>
+                    </>
+                  )}
+                </button>
+              </div>
             </div>
             
             {/* Video Player */}

@@ -33,7 +33,7 @@ const RecordingSession: React.FC<RecordingSessionProps> = ({ setView, onSessionC
   const audioChunksRef = useRef<BlobPart[]>([]);
   const timerRef = useRef<number | null>(null);
   const stopReadyRef = useRef({ video: false, audio: false });
-  const capturedDurationRef = useRef<number>(0);
+  const durationRef = useRef<number>(0); // Use ref to track duration instead of relying on state closure
 
   const startRecording = async () => {
     setIsStarting(true);
@@ -105,8 +105,7 @@ const RecordingSession: React.FC<RecordingSessionProps> = ({ setView, onSessionC
       
       audioRecorder.onstop = () => {
         stopReadyRef.current.audio = true;
-        // Capture current duration before async processing
-        capturedDurationRef.current = duration;
+        // Duration is already captured in durationRef
         if (stopReadyRef.current.video) {
           handleRecordingStop();
         }
@@ -127,8 +126,11 @@ const RecordingSession: React.FC<RecordingSessionProps> = ({ setView, onSessionC
       videoRecorder.start();
       setIsRecording(true);
       
+      // Use ref to track actual duration for accurate saving
+      durationRef.current = 0;
       timerRef.current = window.setInterval(() => {
-        setDuration(d => d + 1);
+        durationRef.current += 1;
+        setDuration(durationRef.current);
       }, 1000);
 
     } catch (err) {
@@ -191,14 +193,10 @@ const RecordingSession: React.FC<RecordingSessionProps> = ({ setView, onSessionC
     const audioBase64 = await blobToBase64(audioBlob);
 
     try {
-      // Calculate accurate duration - prefer timer value as it's more accurate
-      const timerDuration = capturedDurationRef.current > 0 ? capturedDurationRef.current : duration;
-      const calculatedDuration = recordingStartTime 
-        ? Math.floor((recordingEndTime.getTime() - recordingStartTime.getTime()) / 1000)
-        : 0;
-      const actualDuration = timerDuration > 0 ? timerDuration : calculatedDuration;
+      // Use durationRef which has the accurate timer value
+      const actualDuration = durationRef.current;
       
-      console.log(`Duration - Timer: ${timerDuration}s, State: ${duration}s, Calculated: ${calculatedDuration}s, Using: ${actualDuration}s`);
+      console.log(`Duration captured from timer: ${actualDuration}s`);
       console.log(`Recording timestamps - Start: ${recordingStartTime?.toISOString()}, End: ${recordingEndTime.toISOString()}`);
       
       const aiResults = await analyzeAudioSession(
@@ -208,9 +206,15 @@ const RecordingSession: React.FC<RecordingSessionProps> = ({ setView, onSessionC
       );
 
       const formatDuration = (seconds: number) => {
-        const mins = Math.floor(seconds / 60);
+        const hrs = Math.floor(seconds / 3600);
+        const mins = Math.floor((seconds % 3600) / 60);
         const secs = seconds % 60;
-        return mins > 0 ? `${mins}m ${secs}s` : `${secs}s`;
+        
+        const parts = [];
+        if (hrs > 0) parts.push(`${hrs} hr`);
+        if (mins > 0) parts.push(`${mins} min`);
+        if (secs > 0 || parts.length === 0) parts.push(`${secs} sec`);
+        return parts.join(' ');
       };
 
       const newSession: SessionData = {
@@ -242,10 +246,11 @@ const RecordingSession: React.FC<RecordingSessionProps> = ({ setView, onSessionC
       // Pass videoBlob to saveSession for persistent storage
       console.log('=== SESSION SAVE DEBUG ===');
       console.log('Session ID:', newSession.id);
-      console.log('Duration:', newSession.duration, 'seconds');
+      console.log('Duration (seconds):', newSession.duration);
       console.log('Start Time:', newSession.startTime);
       console.log('End Time:', newSession.endTime);
       console.log('Metrics.actualDuration:', newSession.metrics.actualDuration);
+      console.log('Timer ref value:', durationRef.current);
       console.log('========================');
       await saveSession(newSession, videoBlob);
       onSessionComplete(newSession);
@@ -271,8 +276,13 @@ const RecordingSession: React.FC<RecordingSessionProps> = ({ setView, onSessionC
   };
 
   const formatTime = (seconds: number) => {
-    const mins = Math.floor(seconds / 60);
+    const hrs = Math.floor(seconds / 3600);
+    const mins = Math.floor((seconds % 3600) / 60);
     const secs = seconds % 60;
+    
+    if (hrs > 0) {
+      return `${hrs}:${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
+    }
     return `${mins}:${secs.toString().padStart(2, '0')}`;
   };
 

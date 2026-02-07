@@ -68,14 +68,14 @@ export const analyzeAudioSession = async (
     // Default to 'en' if not found
     const isoLanguage = languageMap[language] || 'en';
 
-    // Add timeout wrapper for transcription (30 seconds max)
+    // Add timeout wrapper for transcription (30 seconds - optimized for speed)
     const transcriptionPromise = groq.audio.transcriptions.create({
       file: audioFile,
-      model: "whisper-large-v3",
+      model: "whisper-large-v3-turbo",
       language: isoLanguage,
       response_format: "verbose_json",
-      prompt: `The following is a conversational speech in ${language}. Transcribe it exactly in the ${language} script. Preserve punctuation and sentence boundaries. Do not translate.`,
-      temperature: 0
+      prompt: `${language} practice session. Transcribe accurately.`,
+      temperature: 0.0
     });
 
     const timeoutPromise = new Promise((_, reject) =>
@@ -102,24 +102,15 @@ export const analyzeAudioSession = async (
       structuredTranscript = data.text;
     }
 
-    // Step 2: Analyze Transcript using Llama 3.3 (WITH TIMEOUT)
-    const modelName = 'llama-3.3-70b-versatile';
+    // Step 2: Analyze Transcript using fast 8B model (WITH TIMEOUT)
+    const modelName = 'llama-3.1-8b-instant';
     
-    const systemPrompt = `You are an expert Speech Coach and AI Transcriber.
-    Target Language: ${language}
+    const systemPrompt = `Speech Coach analyzing ${language} practice. Output VALID JSON ONLY:
+    - All tips/explanations in ENGLISH
+    - Corrections in ${language}
+    - Calculate confidence/clarity from transcript quality
     
-    CRITICAL INSTRUCTION:
-    The input transcript is a single-speaker user session. Treat all lines as the user's speech.
-    
-    Tasks:
-    1. Extract and Analyze ONLY the user's speech.
-    2. Summary: Provide a neutral, objective summary of the TOPIC discussed in the session.
-    3. Calculate scores (confidence, clarity) specifically for the User's performance.
-    4. Count filler words used by the User.
-    5. Provide grammatical corrections for the User's sentences.
-    6. Detailed Feedback: Use the 'closingNote' field to provide a detailed, comprehensive feedback paragraph on the User's performance.
-    
-    Output strictly valid JSON matching this structure:
+    Output this JSON structure:
     {
       "transcript": [
         {
@@ -127,7 +118,7 @@ export const analyzeAudioSession = async (
           "original": "sentence text",
           "corrected": "corrected text",
           "confidence": 0-100, // integer
-          "tip": "coaching tip"
+          "tip": "coaching tip in ENGLISH only"
         }
       ],
       "metrics": {
@@ -151,7 +142,7 @@ export const analyzeAudioSession = async (
 
     const userPrompt = `Here is the raw transcript with timestamps of the session:\n\n${structuredTranscript}`;
 
-    // Wrap LLM completion in timeout (20 seconds max for analysis)
+    // Wrap LLM completion in timeout (20 seconds - optimized for speed)
     const analysisPromise = groq.chat.completions.create({
       messages: [
         { role: "system", content: systemPrompt },
@@ -159,11 +150,12 @@ export const analyzeAudioSession = async (
       ],
       model: modelName,
       response_format: { type: "json_object" },
-      temperature: 0.5,
+      temperature: 0.2,
+      max_tokens: 2000
     });
 
     const analysisTimeoutPromise = new Promise((_, reject) =>
-      setTimeout(() => reject(new Error("LLM analysis timeout (>20s). Using simplified analysis.")), 20000)
+      setTimeout(() => reject(new Error("Analysis timeout (>20s). Using simplified analysis.")), 20000)
     );
 
     const completion = await Promise.race([
@@ -176,40 +168,42 @@ export const analyzeAudioSession = async (
 
     const parsedResult = JSON.parse(content) as Partial<SessionData>;
     
-    // VALIDATION: Ensure confidence and clarity scores are valid (1-100)
-    // This prevents 0% confidence bug after Jan 31
+    // VALIDATION: Ensure confidence and clarity scores are extracted from transcript
+    // If no speech detected, return 0 instead of arbitrary fallback
     if (parsedResult.metrics) {
       const confidence = parsedResult.metrics.confidenceScore;
       const clarity = parsedResult.metrics.clarityScore;
+      const hasTranscript = parsedResult.transcript && parsedResult.transcript.length > 0;
       
       // If confidence is 0, null, undefined, or invalid - calculate from transcript segments
       if (!confidence || confidence === 0 || confidence < 1 || confidence > 100) {
-        if (parsedResult.transcript && parsedResult.transcript.length > 0) {
+        if (hasTranscript) {
           const avgConfidence = Math.round(
-            parsedResult.transcript.reduce((acc, seg) => acc + (seg.confidence || 50), 0) / 
+            parsedResult.transcript.reduce((acc, seg) => acc + (seg.confidence || 0), 0) / 
             parsedResult.transcript.length
           );
-          parsedResult.metrics.confidenceScore = Math.max(1, Math.min(100, avgConfidence));
-          console.warn(`Confidence score was invalid (${confidence}), recalculated to ${parsedResult.metrics.confidenceScore}%`);
+          parsedResult.metrics.confidenceScore = Math.max(0, Math.min(100, avgConfidence));
+          console.log(`Confidence calculated from transcript: ${parsedResult.metrics.confidenceScore}%`);
         } else {
-          // Fallback: Use 70 as default for valid sessions (better than 0%)
-          parsedResult.metrics.confidenceScore = 70;
-          console.warn(`No confidence data available, using fallback score of 70%`);
+          // No speech detected - set to 0
+          parsedResult.metrics.confidenceScore = 0;
+          console.warn(`No speech detected - confidence set to 0%`);
         }
       }
       
       // Same validation for clarity
       if (!clarity || clarity === 0 || clarity < 1 || clarity > 100) {
-        if (parsedResult.transcript && parsedResult.transcript.length > 0) {
+        if (hasTranscript) {
           const avgClarity = Math.round(
-            parsedResult.transcript.reduce((acc, seg) => acc + (seg.confidence || 50), 0) / 
+            parsedResult.transcript.reduce((acc, seg) => acc + (seg.confidence || 0), 0) / 
             parsedResult.transcript.length
           );
-          parsedResult.metrics.clarityScore = Math.max(1, Math.min(100, avgClarity));
-          console.warn(`Clarity score was invalid (${clarity}), recalculated to ${parsedResult.metrics.clarityScore}%`);
+          parsedResult.metrics.clarityScore = Math.max(0, Math.min(100, avgClarity));
+          console.log(`Clarity calculated from transcript: ${parsedResult.metrics.clarityScore}%`);
         } else {
-          parsedResult.metrics.clarityScore = 70;
-          console.warn(`No clarity data available, using fallback score of 70%`);
+          // No speech detected - set to 0
+          parsedResult.metrics.clarityScore = 0;
+          console.warn(`No speech detected - clarity set to 0%`);
         }
       }
     }
@@ -227,18 +221,18 @@ export const analyzeAudioSession = async (
         actualDuration: "0m 0s",
         speechPace: 0,
         wordsSpoken: 0,
-        clarityScore: 65, // Neutral fallback
-        confidenceScore: 65, // Neutral fallback
+        clarityScore: 0, // No speech - set to 0
+        confidenceScore: 0, // No speech - set to 0
         fillerWordCount: 0,
         pauseCount: 0
       },
       transcript: [],
       feedback: {
-        summary: "Analysis encountered an error. Please try again.",
+        summary: "Analysis encountered an error or no speech was detected.",
         strengths: [],
-        improvements: [],
-        actionItems: [],
-        closingNote: "Technical issue occurred during processing. Your recording was saved successfully."
+        improvements: ["Speak clearly and ensure microphone is working", "Try recording again with audible speech"],
+        actionItems: ["Check microphone permissions", "Speak louder and more clearly"],
+        closingNote: "No speech was detected in this recording. Please check your microphone and try again."
       }
     };
   }

@@ -1,7 +1,7 @@
 import React, { useMemo, useState, useEffect } from 'react';
 import { SessionData, AppView, UserProfile } from '../types';
-import { PlusCircle, TrendingUp, Video, Clock, Zap, Calendar, Award, ChevronDown } from 'lucide-react';
-import { getSessions, loadSessionMedia } from '../services/storageService';
+import { PlusCircle, TrendingUp, Video, Clock, Zap, Calendar, Award, ChevronDown, Trash2 } from 'lucide-react';
+import { getSessions, loadSessionMedia, deleteSession } from '../services/storageService';
 
 type DateFilter = 'today' | 'week' | 'month' | 'year' | 'custom';
 
@@ -12,7 +12,32 @@ interface DashboardProps {
 }
 
 const Dashboard: React.FC<DashboardProps> = ({ user, setView, onSelectSession }) => {
-  const sessions = getSessions();
+  const [sessions, setSessions] = useState<SessionData[]>(getSessions());
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  
+  // Refresh sessions when component mounts
+  useEffect(() => {
+    setSessions(getSessions());
+  }, []);
+  
+  const handleDeleteSession = async (sessionId: string, e: React.MouseEvent) => {
+    e.stopPropagation(); // Prevent opening session when deleting
+    
+    if (!confirm('Are you sure you want to delete this session? This action cannot be undone.')) {
+      return;
+    }
+    
+    setDeletingId(sessionId);
+    try {
+      await deleteSession(sessionId);
+      setSessions(getSessions()); // Refresh the list
+    } catch (error) {
+      console.error('Failed to delete session:', error);
+      alert('Failed to delete session. Please try again.');
+    } finally {
+      setDeletingId(null);
+    }
+  };
   
   // Debug: Log session durations
   useEffect(() => {
@@ -91,7 +116,11 @@ const Dashboard: React.FC<DashboardProps> = ({ user, setView, onSelectSession })
       const dur = s.duration > 0 ? s.duration : 0;
       return acc + dur;
     }, 0);
-    const totalMinutes = Math.floor(totalSeconds / 60);
+    const totalHours = Math.floor(totalSeconds / 3600);
+    const totalMinutes = Math.floor((totalSeconds % 3600) / 60);
+    const timeLabel = totalHours > 0 
+      ? `${totalHours} hr ${totalMinutes} min`
+      : `${totalMinutes} min`;
     
     const totalWords = filteredSessions.reduce((acc, s) => 
       acc + (s.metrics.wordsSpoken || 0), 0
@@ -121,7 +150,7 @@ const Dashboard: React.FC<DashboardProps> = ({ user, setView, onSelectSession })
       }
     }
     
-    return { totalSessions, avgConfidence, avgClarity, totalMinutes, totalWords, currentStreak };
+    return { totalSessions, avgConfidence, avgClarity, totalMinutes, totalHours, timeLabel, totalWords, currentStreak };
   }, [filteredSessions, sessions]);
 
   // Format date in IST
@@ -178,7 +207,7 @@ const Dashboard: React.FC<DashboardProps> = ({ user, setView, onSelectSession })
              dateFilter === 'year' ? 'This Year' :
              'Selected Range'}
           </p>
-          <p className="text-xs text-blue-600 mt-1">{stats.totalMinutes} minutes practiced</p>
+          <p className="text-xs text-blue-600 mt-1">{stats.timeLabel} practiced</p>
         </div>
 
         <div className="bg-gradient-to-br from-green-50 to-emerald-100 p-6 rounded-2xl shadow-sm border border-green-200 hover:shadow-md transition-shadow">
@@ -354,72 +383,86 @@ const Dashboard: React.FC<DashboardProps> = ({ user, setView, onSelectSession })
           <div className="space-y-3">
             {filteredSessions.slice(0, 10).map((session) => {
               const sessionDate = new Date(session.startTime || session.date);
-              // Use session.duration if it's valid (> 0), otherwise try to calculate from timestamps
-              let actualDuration = session.duration > 0 ? session.duration : 0;
+              // Duration is now properly saved in seconds from timer
+              const actualDuration = session.duration || 0;
+              const hrs = Math.floor(actualDuration / 3600);
+              const mins = Math.floor((actualDuration % 3600) / 60);
+              const secs = actualDuration % 60;
               
-              // Only calculate from timestamps if duration is still 0 and we have valid timestamps
-              if (actualDuration === 0 && session.startTime && session.endTime) {
-                const start = new Date(session.startTime).getTime();
-                const end = new Date(session.endTime).getTime();
-                const calculated = Math.floor((end - start) / 1000);
-                // Only use calculated if it's positive and reasonable (less than 24 hours)
-                if (calculated > 0 && calculated < 86400) {
-                  actualDuration = calculated;
-                }
-              }
-              
-              // Ensure duration is non-negative
-              actualDuration = Math.max(0, actualDuration);
-              const durationMins = Math.floor(actualDuration / 60);
-              const durationSecs = actualDuration % 60;
+              const formatDuration = () => {
+                if (actualDuration === 0) return 'N/A';
+                const parts = [];
+                if (hrs > 0) parts.push(`${hrs} hr`);
+                if (mins > 0) parts.push(`${mins} min`);
+                if (secs > 0 || parts.length === 0) parts.push(`${secs} sec`);
+                return parts.join(' ');
+              };
               
               return (
                 <div 
                   key={session.id}
-                  onClick={async () => {
-                     const mediaUrl = await loadSessionMedia(session.id);
-                     onSelectSession({ ...session, videoUrl: mediaUrl, audioUrl: mediaUrl });
-                  }}
-                  className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm hover:shadow-lg hover:border-indigo-300 transition-all cursor-pointer group"
+                  className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm hover:shadow-lg hover:border-indigo-300 transition-all group relative"
                 >
-                  <div className="flex justify-between items-center">
-                    <div className="flex items-center gap-4">
-                      <div className="h-14 w-14 rounded-xl bg-gradient-to-br from-indigo-500 to-purple-600 flex items-center justify-center text-white shadow-lg group-hover:scale-110 transition-transform">
-                        <Video size={24} />
-                      </div>
-                      <div>
-                        <h3 className="font-bold text-slate-900 text-lg">{session.language} Practice</h3>
-                        <div className="flex items-center gap-3 mt-1">
-                          <span className="text-sm text-slate-500 flex items-center gap-1">
-                            <Calendar size={14} />
-                            {formatDateIST(session.startTime || session.date)}
-                          </span>
-                          <span className="text-sm text-slate-500 flex items-center gap-1">
-                            <Clock size={14} />
-                            {durationMins > 0 ? `${durationMins}m ${durationSecs}s` : `${durationSecs}s`}
-                          </span>
+                  <div 
+                    onClick={async () => {
+                       const mediaUrl = await loadSessionMedia(session.id);
+                       onSelectSession({ ...session, videoUrl: mediaUrl, audioUrl: mediaUrl });
+                    }}
+                    className="cursor-pointer"
+                  >
+                    <div className="flex justify-between items-center">
+                      <div className="flex items-center gap-4">
+                        <div className="h-14 w-14 rounded-xl bg-gradient-to-br from-indigo-500 to-purple-600 flex items-center justify-center text-white shadow-lg group-hover:scale-110 transition-transform">
+                          <Video size={24} />
+                        </div>
+                        <div>
+                          <h3 className="font-bold text-slate-900 text-lg">{session.language} Practice</h3>
+                          <div className="flex items-center gap-3 mt-1">
+                            <span className="text-sm text-slate-500 flex items-center gap-1">
+                              <Calendar size={14} />
+                              {formatDateIST(session.startTime || session.date)}
+                            </span>
+                            <span className="text-sm text-slate-500 flex items-center gap-1">
+                              <Clock size={14} />
+                              {formatDuration()}
+                            </span>
+                          </div>
                         </div>
                       </div>
-                    </div>
-                    <div className="flex items-center gap-6">
-                       <div className="text-center">
-                         <p className="text-xs text-slate-400 uppercase tracking-wide font-bold mb-1">Confidence</p>
-                         <p className="font-bold text-2xl text-slate-900">{session.metrics.confidenceScore}%</p>
-                       </div>
-                       <div className="text-center">
-                         <p className="text-xs text-slate-400 uppercase tracking-wide font-bold mb-1">Clarity</p>
-                         <p className="font-bold text-2xl text-slate-900">{session.metrics.clarityScore}%</p>
-                       </div>
-                       <div className={`px-4 py-2 rounded-xl text-sm font-bold shadow-sm ${
-                         session.metrics.confidenceScore >= 80 ? 'bg-green-100 text-green-700 border border-green-200' :
-                         session.metrics.confidenceScore >= 60 ? 'bg-yellow-100 text-yellow-700 border border-yellow-200' : 
-                         'bg-red-100 text-red-700 border border-red-200'
-                       }`}>
-                         {session.metrics.confidenceScore >= 80 ? '🎯 Excellent' : 
-                          session.metrics.confidenceScore >= 60 ? '📈 Good' : '💪 Keep Going'}
-                       </div>
+                      <div className="flex items-center gap-6">
+                         <div className="text-center">
+                           <p className="text-xs text-slate-400 uppercase tracking-wide font-bold mb-1">Confidence</p>
+                           <p className="font-bold text-2xl text-slate-900">{session.metrics.confidenceScore}%</p>
+                         </div>
+                         <div className="text-center">
+                           <p className="text-xs text-slate-400 uppercase tracking-wide font-bold mb-1">Clarity</p>
+                           <p className="font-bold text-2xl text-slate-900">{session.metrics.clarityScore}%</p>
+                         </div>
+                         <div className={`px-4 py-2 rounded-xl text-sm font-bold shadow-sm ${
+                           session.metrics.confidenceScore >= 80 ? 'bg-green-100 text-green-700 border border-green-200' :
+                           session.metrics.confidenceScore >= 60 ? 'bg-yellow-100 text-yellow-700 border border-yellow-200' : 
+                           session.metrics.confidenceScore > 0 ? 'bg-red-100 text-red-700 border border-red-200' :
+                           'bg-slate-100 text-slate-600 border border-slate-200'
+                         }`}>
+                           {session.metrics.confidenceScore >= 80 ? '🎯 Excellent' : 
+                            session.metrics.confidenceScore >= 60 ? '📈 Good' : 
+                            session.metrics.confidenceScore > 0 ? '💪 Keep Going' : '🔇 No Speech'}
+                         </div>
+                      </div>
                     </div>
                   </div>
+                  <button
+                    onClick={(e) => handleDeleteSession(session.id, e)}
+                    disabled={deletingId === session.id}
+                    className="absolute top-4 right-4 p-2.5 text-slate-400 hover:text-white hover:bg-rose-500 rounded-lg transition-all disabled:opacity-50 hover:scale-110 shadow-sm hover:shadow-md group/delete"
+                    title="Delete session"
+                  >
+                    {deletingId === session.id ? (
+                      <div className="animate-spin rounded-full h-5 w-5 border-2 border-slate-300 border-t-rose-500"></div>
+                    ) : (
+                      <Trash2 size={18} className="group-hover/delete:animate-pulse" />
+                    )}
+                  </button>
                 </div>
               );
             })}
