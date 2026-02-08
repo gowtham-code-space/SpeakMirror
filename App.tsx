@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
-import { Video, BarChart2, Home, Settings } from 'lucide-react';
+import { Video, BarChart2, Home, Settings, FileText } from 'lucide-react';
 import { AppView, SessionData } from './types';
 import { getProfile } from './services/storageService';
 import Dashboard from './pages/Dashboard';
 import RecordingSession from './pages/RecordingSession';
+import PracticeWriting from './pages/PracticeWriting';
 import SessionReport from './pages/SessionReport';
 import Progress from './pages/Progress';
 
@@ -36,6 +37,12 @@ const App = () => {
           <RecordingSession 
             setView={setCurrentView} 
             onSessionComplete={handleSessionComplete} 
+          />
+        );
+      case AppView.WRITING:
+        return (
+          <PracticeWriting 
+            onViewSession={handleSelectSession}
           />
         );
       case AppView.SESSION_REPORT:
@@ -84,7 +91,14 @@ const App = () => {
               className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-medium ${currentView === AppView.RECORDING ? 'bg-indigo-50 text-indigo-700 shadow-sm' : 'text-slate-500 hover:bg-slate-50'}`}
             >
               <Video size={20} />
-              <span className="hidden lg:block">Record Session</span>
+              <span className="hidden lg:block">Record Speaking</span>
+            </button>
+            <button 
+              onClick={() => setCurrentView(AppView.WRITING)}
+              className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-medium ${currentView === AppView.WRITING ? 'bg-indigo-50 text-indigo-700 shadow-sm' : 'text-slate-500 hover:bg-slate-50'}`}
+            >
+              <FileText size={20} />
+              <span className="hidden lg:block">Practice Writing</span>
             </button>
           </nav>
         </div>
@@ -110,13 +124,16 @@ const App = () => {
           <button onClick={() => setCurrentView(AppView.DASHBOARD)} className={`${currentView === AppView.DASHBOARD ? 'text-indigo-600' : 'text-slate-400'}`}>
             <Home size={24} />
           </button>
+          <button onClick={() => setCurrentView(AppView.RECORDING)} className={`${currentView === AppView.RECORDING ? 'text-indigo-600' : 'text-slate-400'}`}>
+            <Video size={24} />
+          </button>
           <button 
             onClick={() => {
-              setCurrentView(AppView.RECORDING);
+              setCurrentView(AppView.WRITING);
             }} 
-            className="bg-gradient-to-br from-indigo-600 to-purple-600 text-white p-3 rounded-full -mt-8 shadow-xl border-4 border-white"
+            className="bg-gradient-to-br from-purple-600 to-indigo-600 text-white p-3 rounded-full -mt-8 shadow-xl border-4 border-white"
           >
-            <Video size={24} />
+            <FileText size={24} />
           </button>
           <button onClick={() => setCurrentView(AppView.PROGRESS)} className={`${currentView === AppView.PROGRESS ? 'text-indigo-600' : 'text-slate-400'}`}>
             <BarChart2 size={24} />

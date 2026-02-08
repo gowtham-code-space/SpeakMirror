@@ -224,6 +224,7 @@ const RecordingSession: React.FC<RecordingSessionProps> = ({ setView, onSessionC
         endTime: recordingEndTime.toISOString(),
         language: selectedLanguage,
         duration: actualDuration,
+        sessionType: 'speaking',
         videoUrl: videoUrl,
         audioUrl: undefined, // Audio is embedded in video
         transcript: aiResults.transcript || [],

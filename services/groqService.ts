@@ -237,3 +237,158 @@ export const analyzeAudioSession = async (
     };
   }
 };
+
+export const analyzeWritingSession = async (
+  writtenText: string,
+  language: string
+): Promise<Partial<SessionData>> => {
+  
+  try {
+    if (!writtenText || writtenText.trim().length === 0) {
+      throw new Error("No text provided for analysis");
+    }
+
+    // Analyze writing using fast 8B model
+    const modelName = 'llama-3.1-8b-instant';
+    
+    const systemPrompt = `You are an expert ${language} writing coach. Analyze the text and provide detailed grammar corrections.
+
+IMPORTANT RULES:
+1. ALL explanations must be in ENGLISH
+2. Corrections in the "correction" field should be in ${language}
+3. Identify EVERY grammatical, spelling, punctuation, and style error
+4. Categorize severity: "minor" (typos, style), "moderate" (grammar issues), "major" (serious errors)
+5. Provide exact character positions (startIndex, endIndex) for each error
+6. Calculate accurate scores based on error count and severity
+
+Output ONLY valid JSON in this exact structure:
+{
+  "writingErrors": [
+    {
+      "errorText": "exact problematic text from original",
+      "correction": "corrected version in ${language}",
+      "explanation": "What's wrong and why (in ENGLISH)",
+      "severity": "minor" | "moderate" | "major",
+      "startIndex": 0,
+      "endIndex": 5,
+      "category": "Grammar" | "Spelling" | "Punctuation" | "Style" | "Word Choice"
+    }
+  ],
+  "correctedText": "The complete corrected passage in ${language}",
+  "metrics": {
+    "wordsSpoken": 0,
+    "sentenceCount": 0,
+    "grammarScore": 0-100,
+    "vocabularyScore": 0-100,
+    "coherenceScore": 0-100,
+    "totalSpeakingTime": "N/A",
+    "actualDuration": "N/A",
+    "speechPace": 0,
+    "clarityScore": 0,
+    "confidenceScore": 0,
+    "fillerWordCount": 0,
+    "pauseCount": 0
+  },
+  "feedback": {
+    "summary": "Brief topic summary",
+    "strengths": ["array of positive aspects"],
+    "improvements": ["array of areas to work on"],
+    "actionItems": ["specific practice recommendations"],
+    "closingNote": "Encouraging detailed feedback paragraph"
+  }
+}`;
+
+    const userPrompt = `Analyze this ${language} writing and find all errors:\n\n${writtenText}`;
+
+    const analysisPromise = groq.chat.completions.create({
+      messages: [
+        { role: "system", content: systemPrompt },
+        { role: "user", content: userPrompt }
+      ],
+      model: modelName,
+      response_format: { type: "json_object" },
+      temperature: 0.2,
+      max_tokens: 3000
+    });
+
+    const timeoutPromise = new Promise((_, reject) =>
+      setTimeout(() => reject(new Error("Analysis timeout (>30s).")), 30000)
+    );
+
+    const completion = await Promise.race([
+      analysisPromise,
+      timeoutPromise
+    ]) as any;
+
+    const content = completion.choices[0]?.message?.content;
+    if (!content) throw new Error("No analysis response from AI");
+
+    const parsedResult = JSON.parse(content);
+    
+    // Ensure word and sentence count
+    const wordCount = writtenText.trim().split(/\s+/).filter(w => w.length > 0).length;
+    const sentenceCount = writtenText.split(/[.!?]+/).filter(s => s.trim().length > 0).length;
+
+    // Build the session data structure
+    const sessionData: Partial<SessionData> = {
+      writingErrors: parsedResult.writingErrors || [],
+      correctedText: parsedResult.correctedText || writtenText,
+      metrics: {
+        wordsSpoken: wordCount,
+        sentenceCount: sentenceCount,
+        grammarScore: parsedResult.metrics?.grammarScore || 0,
+        vocabularyScore: parsedResult.metrics?.vocabularyScore || 0,
+        coherenceScore: parsedResult.metrics?.coherenceScore || 0,
+        totalSpeakingTime: "N/A",
+        actualDuration: "N/A",
+        speechPace: 0,
+        clarityScore: 0,
+        confidenceScore: 0,
+        fillerWordCount: 0,
+        pauseCount: 0
+      },
+      transcript: [], // No transcript for writing
+      feedback: parsedResult.feedback || {
+        summary: "Writing analysis completed.",
+        strengths: [],
+        improvements: [],
+        actionItems: [],
+        closingNote: "Keep practicing!"
+      }
+    };
+
+    return sessionData;
+
+  } catch (error) {
+    console.error("Writing Analysis Failed:", error);
+    const wordCount = writtenText?.trim().split(/\s+/).filter(w => w.length > 0).length || 0;
+    const sentenceCount = writtenText?.split(/[.!?]+/).filter(s => s.trim().length > 0).length || 0;
+    
+    return {
+      writingErrors: [],
+      correctedText: writtenText,
+      metrics: {
+        wordsSpoken: wordCount,
+        sentenceCount: sentenceCount,
+        grammarScore: 0,
+        vocabularyScore: 0,
+        coherenceScore: 0,
+        totalSpeakingTime: "N/A",
+        actualDuration: "N/A",
+        speechPace: 0,
+        clarityScore: 0,
+        confidenceScore: 0,
+        fillerWordCount: 0,
+        pauseCount: 0
+      },
+      transcript: [],
+      feedback: {
+        summary: "Analysis encountered an error.",
+        strengths: [],
+        improvements: ["Try writing more clearly", "Check your grammar"],
+        actionItems: ["Practice basic sentence structure"],
+        closingNote: "Unable to analyze the text. Please try again."
+      }
+    };
+  }
+};

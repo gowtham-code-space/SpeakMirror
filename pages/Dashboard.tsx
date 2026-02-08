@@ -1,9 +1,10 @@
 import React, { useMemo, useState, useEffect } from 'react';
 import { SessionData, AppView, UserProfile } from '../types';
-import { PlusCircle, TrendingUp, Video, Clock, Zap, Calendar, Award, ChevronDown, Trash2 } from 'lucide-react';
+import { PlusCircle, TrendingUp, Video, Clock, Zap, Calendar, Award, ChevronDown, Trash2, FileText } from 'lucide-react';
 import { getSessions, loadSessionMedia, deleteSession } from '../services/storageService';
 
 type DateFilter = 'today' | 'week' | 'month' | 'year' | 'custom';
+type SessionTypeFilter = 'speaking' | 'writing' | 'both';
 
 interface DashboardProps {
   user: UserProfile;
@@ -56,11 +57,12 @@ const Dashboard: React.FC<DashboardProps> = ({ user, setView, onSelectSession })
     }
   }, [sessions]);
   const [dateFilter, setDateFilter] = useState<DateFilter>('week');
+  const [sessionTypeFilter, setSessionTypeFilter] = useState<SessionTypeFilter>('both');
   const [customStartDate, setCustomStartDate] = useState('');
   const [customEndDate, setCustomEndDate] = useState('');
   const [showCustomDatePicker, setShowCustomDatePicker] = useState(false);
   
-  // Filter sessions based on date range
+  // Filter sessions based on date range AND session type
   const filteredSessions = useMemo(() => {
     const now = new Date();
     const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
@@ -68,37 +70,60 @@ const Dashboard: React.FC<DashboardProps> = ({ user, setView, onSelectSession })
     return sessions.filter(session => {
       const sessionDate = new Date(session.startTime || session.date);
       
+      // Date filter
+      let passesDateFilter = false;
       switch (dateFilter) {
         case 'today':
-          return sessionDate >= today;
+          passesDateFilter = sessionDate >= today;
+          break;
         
         case 'week':
           const weekAgo = new Date(today);
           weekAgo.setDate(weekAgo.getDate() - 7);
-          return sessionDate >= weekAgo;
+          passesDateFilter = sessionDate >= weekAgo;
+          break;
         
         case 'month':
           const monthAgo = new Date(today);
           monthAgo.setMonth(monthAgo.getMonth() - 1);
-          return sessionDate >= monthAgo;
+          passesDateFilter = sessionDate >= monthAgo;
+          break;
         
         case 'year':
           const yearAgo = new Date(today);
           yearAgo.setFullYear(yearAgo.getFullYear() - 1);
-          return sessionDate >= yearAgo;
+          passesDateFilter = sessionDate >= yearAgo;
+          break;
         
         case 'custom':
-          if (!customStartDate && !customEndDate) return true;
-          const start = customStartDate ? new Date(customStartDate) : new Date(0);
-          const end = customEndDate ? new Date(customEndDate) : new Date();
-          end.setHours(23, 59, 59, 999); // Include full end day
-          return sessionDate >= start && sessionDate <= end;
+          if (!customStartDate && !customEndDate) {
+            passesDateFilter = true;
+          } else {
+            const start = customStartDate ? new Date(customStartDate) : new Date(0);
+            const end = customEndDate ? new Date(customEndDate) : new Date();
+            end.setHours(23, 59, 59, 999); // Include full end day
+            passesDateFilter = sessionDate >= start && sessionDate <= end;
+          }
+          break;
         
         default:
-          return true;
+          passesDateFilter = true;
       }
+      
+      // Session type filter
+      const sessionType = session.sessionType || 'speaking'; // Default to speaking for old sessions
+      let passesTypeFilter = false;
+      if (sessionTypeFilter === 'both') {
+        passesTypeFilter = true;
+      } else if (sessionTypeFilter === 'speaking') {
+        passesTypeFilter = sessionType === 'speaking';
+      } else if (sessionTypeFilter === 'writing') {
+        passesTypeFilter = sessionType === 'writing';
+      }
+      
+      return passesDateFilter && passesTypeFilter;
     });
-  }, [sessions, dateFilter, customStartDate, customEndDate]);
+  }, [sessions, dateFilter, sessionTypeFilter, customStartDate, customEndDate]);
   
   // Calculate accurate stats based on filtered sessions
   const stats = useMemo(() => {
@@ -263,7 +288,7 @@ const Dashboard: React.FC<DashboardProps> = ({ user, setView, onSelectSession })
         </div>
 
         {/* Date Filter Tabs */}
-        <div className="mb-6 bg-white rounded-2xl p-2 shadow-sm border border-slate-200">
+        <div className="mb-4 bg-white rounded-2xl p-2 shadow-sm border border-slate-200">
           <div className="flex flex-wrap gap-2">
             <button
               onClick={() => { setDateFilter('today'); setShowCustomDatePicker(false); }}
@@ -355,6 +380,46 @@ const Dashboard: React.FC<DashboardProps> = ({ user, setView, onSelectSession })
           )}
         </div>
 
+        {/* Session Type Filter */}
+        <div className="mb-6 bg-white rounded-2xl p-2 shadow-sm border border-slate-200">
+          <div className="flex gap-2">
+            <button
+              onClick={() => setSessionTypeFilter('both')}
+              className={`flex-1 px-4 py-2.5 rounded-xl text-sm font-semibold transition-all flex items-center justify-center gap-2 ${
+                sessionTypeFilter === 'both' 
+                  ? 'bg-gradient-to-r from-indigo-600 to-purple-600 text-white shadow-md' 
+                  : 'text-slate-600 hover:bg-slate-50'
+              }`}
+            >
+              <Video size={16} />
+              <FileText size={16} />
+              Both
+            </button>
+            <button
+              onClick={() => setSessionTypeFilter('speaking')}
+              className={`flex-1 px-4 py-2.5 rounded-xl text-sm font-semibold transition-all flex items-center justify-center gap-2 ${
+                sessionTypeFilter === 'speaking' 
+                  ? 'bg-indigo-600 text-white shadow-md' 
+                  : 'text-slate-600 hover:bg-slate-50'
+              }`}
+            >
+              <Video size={16} />
+              Speaking
+            </button>
+            <button
+              onClick={() => setSessionTypeFilter('writing')}
+              className={`flex-1 px-4 py-2.5 rounded-xl text-sm font-semibold transition-all flex items-center justify-center gap-2 ${
+                sessionTypeFilter === 'writing' 
+                  ? 'bg-purple-600 text-white shadow-md' 
+                  : 'text-slate-600 hover:bg-slate-50'
+              }`}
+            >
+              <FileText size={16} />
+              Writing
+            </button>
+          </div>
+        </div>
+
         {filteredSessions.length === 0 ? (
           <div className="bg-gradient-to-br from-slate-50 to-slate-100 rounded-3xl p-16 text-center border-2 border-dashed border-slate-300">
             <div className="inline-block p-6 bg-white rounded-full mb-6 shadow-lg">
@@ -412,11 +477,24 @@ const Dashboard: React.FC<DashboardProps> = ({ user, setView, onSelectSession })
                   >
                     <div className="flex justify-between items-center">
                       <div className="flex items-center gap-4">
-                        <div className="h-14 w-14 rounded-xl bg-gradient-to-br from-indigo-500 to-purple-600 flex items-center justify-center text-white shadow-lg group-hover:scale-110 transition-transform">
-                          <Video size={24} />
+                        <div className={`h-14 w-14 rounded-xl flex items-center justify-center text-white shadow-lg group-hover:scale-110 transition-transform ${
+                          (session.sessionType || 'speaking') === 'writing' 
+                            ? 'bg-gradient-to-br from-purple-500 to-pink-600' 
+                            : 'bg-gradient-to-br from-indigo-500 to-purple-600'
+                        }`}>
+                          {(session.sessionType || 'speaking') === 'writing' ? (
+                            <FileText size={24} />
+                          ) : (
+                            <Video size={24} />
+                          )}
                         </div>
                         <div>
-                          <h3 className="font-bold text-slate-900 text-lg">{session.language} Practice</h3>
+                          <h3 className="font-bold text-slate-900 text-lg">
+                            {session.language} Practice
+                            <span className="ml-2 text-xs font-semibold px-2 py-1 rounded-full bg-slate-100 text-slate-600">
+                              {(session.sessionType || 'speaking') === 'writing' ? '✍️ Writing' : '🎤 Speaking'}
+                            </span>
+                          </h3>
                           <div className="flex items-center gap-3 mt-1">
                             <span className="text-sm text-slate-500 flex items-center gap-1">
                               <Calendar size={14} />
