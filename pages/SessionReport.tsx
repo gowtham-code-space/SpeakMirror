@@ -1,7 +1,9 @@
 import React, { useState } from 'react';
 import { SessionData } from '../types';
-import { ArrowLeft, CheckCircle2, Zap, Clock, AlertTriangle, Layers, Mic2, Info, Calendar, Download, Trash2, FileText } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, Zap, Clock, AlertTriangle, Layers, Mic2, Info, Calendar, Download, Trash2, FileText, Image as ImageIcon } from 'lucide-react';
 import { getMediaBlob, deleteSession } from '../services/storageService';
+import jsPDF from 'jspdf';
+import html2canvas from 'html2canvas';
 
 interface SessionReportProps {
   session: SessionData;
@@ -58,31 +60,50 @@ const SessionReport: React.FC<SessionReportProps> = ({ session, onBack }) => {
     }
 
     const text = session.writtenText;
-    const errors = [...session.writingErrors].sort((a, b) => a.startIndex - b.startIndex);
+    // Only show underlines for moderate and major errors, not minor
+    const errorsToHighlight = [...session.writingErrors]
+      .filter(error => error.severity !== 'minor')
+      .sort((a, b) => a.startIndex - b.startIndex);
+    
     const segments = [];
     let lastIndex = 0;
 
-    errors.forEach((error, idx) => {
-      // Add text before error
-      if (error.startIndex > lastIndex) {
+    errorsToHighlight.forEach((error, idx) => {
+      // Validate indices to prevent text corruption
+      const startIdx = Math.max(0, Math.min(error.startIndex, text.length));
+      const endIdx = Math.max(startIdx, Math.min(error.endIndex, text.length));
+      
+      // Skip if indices are invalid or overlapping with previous error
+      if (startIdx < lastIndex || startIdx >= endIdx) {
+        return;
+      }
+
+      // Add text before error (preserve whitespace)
+      if (startIdx > lastIndex) {
         segments.push(
-          <span key={`text-${idx}`}>{text.substring(lastIndex, error.startIndex)}</span>
+          <span key={`text-${idx}`}>{text.substring(lastIndex, startIdx)}</span>
         );
       }
 
-      // Add error with underline
+      // Add error with underline (only moderate and major)
       segments.push(
         <span
           key={`error-${idx}`}
           className={`underline cursor-pointer hover:bg-slate-100 ${getSeverityColor(error.severity)}`}
           title={error.explanation}
-          onClick={() => setActiveSegmentId(idx)}
+          onClick={() => {
+            // Find the original index in all errors for clicking
+            const originalIdx = session.writingErrors?.findIndex(e => e === error);
+            if (originalIdx !== undefined && originalIdx >= 0) {
+              setActiveSegmentId(originalIdx);
+            }
+          }}
         >
-          {error.errorText}
+          {text.substring(startIdx, endIdx)}
         </span>
       );
 
-      lastIndex = error.endIndex;
+      lastIndex = endIdx;
     });
 
     // Add remaining text
@@ -92,7 +113,14 @@ const SessionReport: React.FC<SessionReportProps> = ({ session, onBack }) => {
       );
     }
 
-    return <p className="text-slate-800 leading-relaxed text-lg">{segments}</p>;
+    return (
+      <div className="space-y-2">
+        <p className="text-slate-800 leading-relaxed text-lg whitespace-pre-wrap">{segments}</p>
+        <p className="text-xs text-slate-500 italic">
+          Note: Only moderate and major errors are underlined. Minor errors (like capitalization) are shown in the error list below.
+        </p>
+      </div>
+    );
   };
 
   // Format date in IST
@@ -148,17 +176,8 @@ const SessionReport: React.FC<SessionReportProps> = ({ session, onBack }) => {
     setIsDownloading(true);
     try {
       if (session.sessionType === 'writing') {
-        // Download writing analysis as text file
-        const content = generateWritingReport();
-        const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = `writing_analysis_${session.language}_${new Date(session.date).toISOString().split('T')[0]}.txt`;
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        URL.revokeObjectURL(url);
+        // Download writing analysis as PDF
+        await generatePDFReport();
       } else {
         // Download video for speaking sessions
         let blob = await getMediaBlob(session.id);
@@ -188,6 +207,267 @@ const SessionReport: React.FC<SessionReportProps> = ({ session, onBack }) => {
     } finally {
       setIsDownloading(false);
     }
+  };
+
+  const generatePDFReport = async () => {
+    const pdf = new jsPDF('p', 'mm', 'a4');
+    const pageWidth = pdf.internal.pageSize.getWidth();
+    const pageHeight = pdf.internal.pageSize.getHeight();
+    const margin = 15;
+    const contentWidth = pageWidth - (2 * margin);
+    let yPos = margin;
+
+    // Helper to add new page if needed
+    const checkPageBreak = (neededSpace: number) => {
+      if (yPos + neededSpace > pageHeight - margin) {
+        pdf.addPage();
+        yPos = margin;
+        return true;
+      }
+      return false;
+    };
+
+    // Title
+    pdf.setFillColor(99, 102, 241); // Indigo
+    pdf.rect(0, 0, pageWidth, 40, 'F');
+    pdf.setTextColor(255, 255, 255);
+    pdf.setFontSize(24);
+    pdf.setFont('helvetica', 'bold');
+    pdf.text(`${session.language} Writing Analysis`, pageWidth / 2, 20, { align: 'center' });
+    pdf.setFontSize(12);
+    pdf.setFont('helvetica', 'normal');
+    pdf.text(formatDateIST(session.startTime || session.date), pageWidth / 2, 30, { align: 'center' });
+    
+    yPos = 50;
+
+    // Metrics Section
+    pdf.setTextColor(0, 0, 0);
+    pdf.setFontSize(16);
+    pdf.setFont('helvetica', 'bold');
+    pdf.text('Performance Metrics', margin, yPos);
+    yPos += 8;
+
+    pdf.setFillColor(249, 250, 251);
+    pdf.rect(margin, yPos, contentWidth, 35, 'F');
+    
+    pdf.setFontSize(10);
+    pdf.setFont('helvetica', 'bold');
+    const col1 = margin + 10;
+    const col2 = margin + contentWidth / 2;
+    
+    yPos += 8;
+    pdf.text('Words:', col1, yPos);
+    pdf.setFont('helvetica', 'normal');
+    pdf.text(`${session.metrics.wordsSpoken || 0}`, col1 + 30, yPos);
+    pdf.setFont('helvetica', 'bold');
+    pdf.text('Grammar:', col2, yPos);
+    pdf.setFont('helvetica', 'normal');
+    pdf.text(`${session.metrics.grammarScore || 0}%`, col2 + 30, yPos);
+    
+    yPos += 7;
+    pdf.setFont('helvetica', 'bold');
+    pdf.text('Sentences:', col1, yPos);
+    pdf.setFont('helvetica', 'normal');
+    pdf.text(`${session.metrics.sentenceCount || 0}`, col1 + 30, yPos);
+    pdf.setFont('helvetica', 'bold');
+    pdf.text('Vocabulary:', col2, yPos);
+    pdf.setFont('helvetica', 'normal');
+    pdf.text(`${session.metrics.vocabularyScore || 0}%`, col2 + 30, yPos);
+    
+    yPos += 7;
+    pdf.setFont('helvetica', 'bold');
+    pdf.text('Duration:', col1, yPos);
+    pdf.setFont('helvetica', 'normal');
+    pdf.text(formatDuration(getActualDuration()), col1 + 30, yPos);
+    pdf.setFont('helvetica', 'bold');
+    pdf.text('Coherence:', col2, yPos);
+    pdf.setFont('helvetica', 'normal');
+    pdf.text(`${session.metrics.coherenceScore || 0}%`, col2 + 30, yPos);
+    
+    yPos += 15;
+
+    // Add uploaded image if exists
+    if (session.imageUrl) {
+      checkPageBreak(80);
+      pdf.setFontSize(14);
+      pdf.setFont('helvetica', 'bold');
+      pdf.text('Uploaded Image', margin, yPos);
+      yPos += 8;
+
+      try {
+        // Load and add image
+        const img = new Image();
+        img.crossOrigin = 'anonymous';
+        await new Promise((resolve, reject) => {
+          img.onload = resolve;
+          img.onerror = reject;
+          img.src = session.imageUrl!;
+        });
+
+        const imgWidth = contentWidth;
+        const imgHeight = (img.height / img.width) * imgWidth;
+        const maxHeight = 100;
+        const finalHeight = Math.min(imgHeight, maxHeight);
+        const finalWidth = (finalHeight / imgHeight) * imgWidth;
+
+        checkPageBreak(finalHeight + 10);
+        pdf.addImage(img, 'JPEG', margin + (contentWidth - finalWidth) / 2, yPos, finalWidth, finalHeight);
+        yPos += finalHeight + 10;
+      } catch (error) {
+        console.error('Failed to add image to PDF:', error);
+        pdf.setFontSize(10);
+        pdf.setFont('helvetica', 'italic');
+        pdf.setTextColor(150, 150, 150);
+        pdf.text('Image could not be loaded', margin, yPos);
+        yPos += 10;
+      }
+    }
+
+    // Original Text
+    checkPageBreak(40);
+    pdf.setTextColor(0, 0, 0);
+    pdf.setFontSize(14);
+    pdf.setFont('helvetica', 'bold');
+    pdf.text('Your Original Text', margin, yPos);
+    yPos += 8;
+
+    pdf.setFillColor(254, 249, 195); // Light yellow
+    const originalTextLines = pdf.splitTextToSize(session.writtenText || 'No text', contentWidth - 10);
+    const textBlockHeight = originalTextLines.length * 6 + 10;
+    
+    if (checkPageBreak(textBlockHeight)) {
+      // Recalculate after page break
+    }
+    
+    pdf.rect(margin, yPos, contentWidth, textBlockHeight, 'F');
+    pdf.setFontSize(10);
+    pdf.setFont('helvetica', 'normal');
+    pdf.text(originalTextLines, margin + 5, yPos + 7);
+    yPos += textBlockHeight + 10;
+
+    // Errors
+    if (session.writingErrors && session.writingErrors.length > 0) {
+      checkPageBreak(30);
+      pdf.setFontSize(14);
+      pdf.setFont('helvetica', 'bold');
+      pdf.text(`Errors Found (${session.writingErrors.length})`, margin, yPos);
+      yPos += 10;
+
+      session.writingErrors.forEach((error, idx) => {
+        const errorHeight = 35;
+        checkPageBreak(errorHeight);
+
+        // Error box
+        const severityColor: [number, number, number] = error.severity === 'major' ? [239, 68, 68] :
+                              error.severity === 'moderate' ? [251, 146, 60] : [234, 179, 8];
+        pdf.setDrawColor(...severityColor);
+        pdf.setLineWidth(0.5);
+        pdf.rect(margin, yPos, contentWidth, errorHeight);
+
+        // Error header
+        pdf.setFontSize(9);
+        pdf.setFont('helvetica', 'bold');
+        pdf.setTextColor(...severityColor);
+        pdf.text(`${error.severity.toUpperCase()} - ${error.category}`, margin + 3, yPos + 5);
+
+        pdf.setTextColor(0, 0, 0);
+        pdf.setFont('helvetica', 'normal');
+        
+        // Error text
+        yPos += 10;
+        pdf.setTextColor(220, 38, 38);
+        const errorLines = pdf.splitTextToSize(`❌ ${error.errorText}`, contentWidth - 10);
+        pdf.text(errorLines, margin + 3, yPos);
+        yPos += errorLines.length * 5;
+
+        // Correction
+        pdf.setTextColor(34, 197, 94);
+        const correctionLines = pdf.splitTextToSize(`✓ ${error.correction}`, contentWidth - 10);
+        pdf.text(correctionLines, margin + 3, yPos);
+        yPos += correctionLines.length * 5;
+
+        // Explanation
+        pdf.setFontSize(8);
+        pdf.setTextColor(100, 100, 100);
+        const explLines = pdf.splitTextToSize(error.explanation, contentWidth - 10);
+        pdf.text(explLines, margin + 3, yPos);
+        
+        yPos += errorHeight - 20 + 10;
+      });
+    }
+
+    // Corrected Text
+    if (session.correctedText) {
+      checkPageBreak(40);
+      pdf.setTextColor(0, 0, 0);
+      pdf.setFontSize(14);
+      pdf.setFont('helvetica', 'bold');
+      pdf.text('Corrected Version', margin, yPos);
+      yPos += 8;
+
+      pdf.setFillColor(220, 252, 231); // Light green
+      const correctedLines = pdf.splitTextToSize(session.correctedText, contentWidth - 10);
+      const correctedHeight = correctedLines.length * 6 + 10;
+      
+      checkPageBreak(correctedHeight);
+      pdf.rect(margin, yPos, contentWidth, correctedHeight, 'F');
+      pdf.setFontSize(10);
+      pdf.setFont('helvetica', 'normal');
+      pdf.text(correctedLines, margin + 5, yPos + 7);
+      yPos += correctedHeight + 10;
+    }
+
+    // Feedback
+    checkPageBreak(60);
+    pdf.setFontSize(14);
+    pdf.setFont('helvetica', 'bold');
+    pdf.text('AI Feedback', margin, yPos);
+    yPos += 8;
+
+    pdf.setFillColor(239, 246, 255); // Light blue
+    pdf.setFontSize(10);
+    pdf.setFont('helvetica', 'italic');
+    const summaryLines = pdf.splitTextToSize(session.feedback.summary, contentWidth - 10);
+    const summaryHeight = summaryLines.length * 6 + 8;
+    checkPageBreak(summaryHeight);
+    pdf.rect(margin, yPos, contentWidth, summaryHeight, 'F');
+    pdf.text(summaryLines, margin + 5, yPos + 6);
+    yPos += summaryHeight + 8;
+
+    // Strengths
+    if (session.feedback.strengths.length > 0) {
+      checkPageBreak(30);
+      pdf.setFont('helvetica', 'bold');
+      pdf.text('Strengths:', margin, yPos);
+      yPos += 6;
+      pdf.setFont('helvetica', 'normal');
+      session.feedback.strengths.forEach(s => {
+        const lines = pdf.splitTextToSize(`✓ ${s}`, contentWidth - 10);
+        checkPageBreak(lines.length * 5 + 2);
+        pdf.text(lines, margin + 5, yPos);
+        yPos += lines.length * 5 + 2;
+      });
+      yPos += 3;
+    }
+
+    // Improvements
+    if (session.feedback.improvements.length > 0) {
+      checkPageBreak(30);
+      pdf.setFont('helvetica', 'bold');
+      pdf.text('Areas to Improve:', margin, yPos);
+      yPos += 6;
+      pdf.setFont('helvetica', 'normal');
+      session.feedback.improvements.forEach(s => {
+        const lines = pdf.splitTextToSize(`! ${s}`, contentWidth - 10);
+        checkPageBreak(lines.length * 5 + 2);
+        pdf.text(lines, margin + 5, yPos);
+        yPos += lines.length * 5 + 2;
+      });
+    }
+
+    // Save PDF
+    const fileName = `writing_analysis_${session.language}_${new Date(session.date).toISOString().split('T')[0]}.pdf`;
+    pdf.save(fileName);
   };
 
   const generateWritingReport = (): string => {
@@ -347,15 +627,33 @@ const SessionReport: React.FC<SessionReportProps> = ({ session, onBack }) => {
             
             {/* Video Player / Written Text */}
             {session.sessionType === 'writing' ? (
-              <div className="bg-white p-8 rounded-2xl shadow-xl border border-slate-200">
-                <h3 className="text-xl font-bold text-slate-900 mb-4 flex items-center gap-2">
-                  <FileText size={24} className="text-purple-600" />
-                  Your Written Text
-                </h3>
-                <div className="prose max-w-none">
-                  <p className="text-slate-800 leading-relaxed whitespace-pre-wrap">
-                    {session.writtenText || 'No text available'}
-                  </p>
+              <div className="space-y-6">
+                {/* Uploaded Image Preview */}
+                {session.imageUrl && (
+                  <div className="bg-white p-8 rounded-2xl shadow-xl border border-slate-200">
+                    <h3 className="text-xl font-bold text-slate-900 mb-4 flex items-center gap-2">
+                      <ImageIcon size={24} className="text-indigo-600" />
+                      Uploaded Image
+                    </h3>
+                    <img 
+                      src={session.imageUrl} 
+                      alt="Uploaded note" 
+                      className="w-full max-h-[500px] object-contain rounded-xl border border-slate-200"
+                    />
+                  </div>
+                )}
+                
+                {/* Written Text */}
+                <div className="bg-white p-8 rounded-2xl shadow-xl border border-slate-200">
+                  <h3 className="text-xl font-bold text-slate-900 mb-4 flex items-center gap-2">
+                    <FileText size={24} className="text-purple-600" />
+                    Your Written Text
+                  </h3>
+                  <div className="prose max-w-none">
+                    <p className="text-slate-800 leading-relaxed whitespace-pre-wrap">
+                      {session.writtenText || 'No text available'}
+                    </p>
+                  </div>
                 </div>
               </div>
             ) : (session.videoUrl || session.audioUrl) && (

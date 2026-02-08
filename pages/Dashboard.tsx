@@ -128,13 +128,40 @@ const Dashboard: React.FC<DashboardProps> = ({ user, setView, onSelectSession })
   // Calculate accurate stats based on filtered sessions
   const stats = useMemo(() => {
     const totalSessions = filteredSessions.length;
-    const avgConfidence = totalSessions > 0 
-      ? Math.round(filteredSessions.reduce((acc, s) => acc + s.metrics.confidenceScore, 0) / totalSessions)
-      : 0;
     
-    const avgClarity = totalSessions > 0
-      ? Math.round(filteredSessions.reduce((acc, s) => acc + s.metrics.clarityScore, 0) / totalSessions)
-      : 0;
+    // Separate speaking and writing sessions
+    const speakingSessions = filteredSessions.filter(s => (s.sessionType || 'speaking') === 'speaking');
+    const writingSessions = filteredSessions.filter(s => s.sessionType === 'writing');
+    
+    // Calculate average scores based on session type
+    let avgConfidence = 0;
+    let avgClarity = 0;
+    
+    if (sessionTypeFilter === 'speaking' || sessionTypeFilter === 'both') {
+      if (speakingSessions.length > 0) {
+        avgConfidence = Math.round(speakingSessions.reduce((acc, s) => acc + s.metrics.confidenceScore, 0) / speakingSessions.length);
+        avgClarity = Math.round(speakingSessions.reduce((acc, s) => acc + s.metrics.clarityScore, 0) / speakingSessions.length);
+      }
+    }
+    
+    if (sessionTypeFilter === 'writing') {
+      // For writing sessions, use grammar and vocabulary scores instead
+      if (writingSessions.length > 0) {
+        avgConfidence = Math.round(writingSessions.reduce((acc, s) => acc + (s.metrics.grammarScore || 0), 0) / writingSessions.length);
+        avgClarity = Math.round(writingSessions.reduce((acc, s) => acc + (s.metrics.vocabularyScore || 0), 0) / writingSessions.length);
+      }
+    }
+    
+    if (sessionTypeFilter === 'both' && totalSessions > 0) {
+      // Mixed view: calculate weighted average
+      const speakingConfTotal = speakingSessions.reduce((acc, s) => acc + s.metrics.confidenceScore, 0);
+      const writingGrammarTotal = writingSessions.reduce((acc, s) => acc + (s.metrics.grammarScore || 0), 0);
+      avgConfidence = Math.round((speakingConfTotal + writingGrammarTotal) / totalSessions);
+      
+      const speakingClarityTotal = speakingSessions.reduce((acc, s) => acc + s.metrics.clarityScore, 0);
+      const writingVocabTotal = writingSessions.reduce((acc, s) => acc + (s.metrics.vocabularyScore || 0), 0);
+      avgClarity = Math.round((speakingClarityTotal + writingVocabTotal) / totalSessions);
+    }
     
     // Calculate total minutes from valid durations only
     const totalSeconds = filteredSessions.reduce((acc, s) => {
@@ -242,8 +269,12 @@ const Dashboard: React.FC<DashboardProps> = ({ user, setView, onSelectSession })
             </div>
             <span className="text-2xl font-bold text-green-900">{stats.avgConfidence}%</span>
           </div>
-          <p className="text-sm text-green-700 font-semibold">Avg Confidence</p>
-          <p className="text-xs text-green-600 mt-1">Clarity: {stats.avgClarity}%</p>
+          <p className="text-sm text-green-700 font-semibold">
+            {sessionTypeFilter === 'writing' ? 'Avg Grammar' : 'Avg Confidence'}
+          </p>
+          <p className="text-xs text-green-600 mt-1">
+            {sessionTypeFilter === 'writing' ? 'Vocabulary' : 'Clarity'}: {stats.avgClarity}%
+          </p>
         </div>
 
         <div className="bg-gradient-to-br from-purple-50 to-purple-100 p-6 rounded-2xl shadow-sm border border-purple-200 hover:shadow-md transition-shadow">
@@ -264,7 +295,9 @@ const Dashboard: React.FC<DashboardProps> = ({ user, setView, onSelectSession })
             </div>
             <span className="text-2xl font-bold text-amber-900">{stats.totalWords}</span>
           </div>
-          <p className="text-sm text-amber-700 font-semibold">Words Spoken</p>
+          <p className="text-sm text-amber-700 font-semibold">
+            {sessionTypeFilter === 'writing' ? 'Words Written' : 'Words Spoken'}
+          </p>
           <p className="text-xs text-amber-600 mt-1">
             {dateFilter === 'today' ? 'Today' :
              dateFilter === 'week' ? 'This week' :
@@ -508,24 +541,53 @@ const Dashboard: React.FC<DashboardProps> = ({ user, setView, onSelectSession })
                         </div>
                       </div>
                       <div className="flex items-center gap-6">
-                         <div className="text-center">
-                           <p className="text-xs text-slate-400 uppercase tracking-wide font-bold mb-1">Confidence</p>
-                           <p className="font-bold text-2xl text-slate-900">{session.metrics.confidenceScore}%</p>
-                         </div>
-                         <div className="text-center">
-                           <p className="text-xs text-slate-400 uppercase tracking-wide font-bold mb-1">Clarity</p>
-                           <p className="font-bold text-2xl text-slate-900">{session.metrics.clarityScore}%</p>
-                         </div>
-                         <div className={`px-4 py-2 rounded-xl text-sm font-bold shadow-sm ${
-                           session.metrics.confidenceScore >= 80 ? 'bg-green-100 text-green-700 border border-green-200' :
-                           session.metrics.confidenceScore >= 60 ? 'bg-yellow-100 text-yellow-700 border border-yellow-200' : 
-                           session.metrics.confidenceScore > 0 ? 'bg-red-100 text-red-700 border border-red-200' :
-                           'bg-slate-100 text-slate-600 border border-slate-200'
-                         }`}>
-                           {session.metrics.confidenceScore >= 80 ? '🎯 Excellent' : 
-                            session.metrics.confidenceScore >= 60 ? '📈 Good' : 
-                            session.metrics.confidenceScore > 0 ? '💪 Keep Going' : '🔇 No Speech'}
-                         </div>
+                        {(session.sessionType || 'speaking') === 'writing' ? (
+                          // Writing session metrics
+                          <>
+                            <div className="text-center">
+                              <p className="text-xs text-slate-400 uppercase tracking-wide font-bold mb-1">Grammar</p>
+                              <p className="font-bold text-2xl text-slate-900">{session.metrics.grammarScore || 0}%</p>
+                            </div>
+                            <div className="text-center">
+                              <p className="text-xs text-slate-400 uppercase tracking-wide font-bold mb-1">Vocabulary</p>
+                              <p className="font-bold text-2xl text-slate-900">{session.metrics.vocabularyScore || 0}%</p>
+                            </div>
+                            <div className="text-center">
+                              <p className="text-xs text-slate-400 uppercase tracking-wide font-bold mb-1">Coherence</p>
+                              <p className="font-bold text-2xl text-slate-900">{session.metrics.coherenceScore || 0}%</p>
+                            </div>
+                            <div className={`px-4 py-2 rounded-xl text-sm font-bold shadow-sm ${
+                              (session.metrics.grammarScore || 0) >= 80 ? 'bg-green-100 text-green-700 border border-green-200' :
+                              (session.metrics.grammarScore || 0) >= 60 ? 'bg-yellow-100 text-yellow-700 border border-yellow-200' : 
+                              'bg-red-100 text-red-700 border border-red-200'
+                            }`}>
+                              {(session.metrics.grammarScore || 0) >= 80 ? '🎯 Excellent' : 
+                               (session.metrics.grammarScore || 0) >= 60 ? '📈 Good' : '💪 Keep Going'}
+                            </div>
+                          </>
+                        ) : (
+                          // Speaking session metrics
+                          <>
+                            <div className="text-center">
+                              <p className="text-xs text-slate-400 uppercase tracking-wide font-bold mb-1">Confidence</p>
+                              <p className="font-bold text-2xl text-slate-900">{session.metrics.confidenceScore}%</p>
+                            </div>
+                            <div className="text-center">
+                              <p className="text-xs text-slate-400 uppercase tracking-wide font-bold mb-1">Clarity</p>
+                              <p className="font-bold text-2xl text-slate-900">{session.metrics.clarityScore}%</p>
+                            </div>
+                            <div className={`px-4 py-2 rounded-xl text-sm font-bold shadow-sm ${
+                              session.metrics.confidenceScore >= 80 ? 'bg-green-100 text-green-700 border border-green-200' :
+                              session.metrics.confidenceScore >= 60 ? 'bg-yellow-100 text-yellow-700 border border-yellow-200' : 
+                              session.metrics.confidenceScore > 0 ? 'bg-red-100 text-red-700 border border-red-200' :
+                              'bg-slate-100 text-slate-600 border border-slate-200'
+                            }`}>
+                              {session.metrics.confidenceScore >= 80 ? '🎯 Excellent' : 
+                               session.metrics.confidenceScore >= 60 ? '📈 Good' : 
+                               session.metrics.confidenceScore > 0 ? '💪 Keep Going' : '🔇 No Speech'}
+                            </div>
+                          </>
+                        )}
                       </div>
                     </div>
                   </div>

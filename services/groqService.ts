@@ -251,36 +251,63 @@ export const analyzeWritingSession = async (
     // Analyze writing using fast 8B model
     const modelName = 'llama-3.1-8b-instant';
     
-    const systemPrompt = `You are an expert ${language} writing coach. Analyze the text and provide detailed grammar corrections.
+    const systemPrompt = `You are a ${language} grammar teacher. Your ONLY job is to fix grammar, spelling, and punctuation mistakes.
 
-IMPORTANT RULES:
-1. ALL explanations must be in ENGLISH
-2. Corrections in the "correction" field should be in ${language}
-3. Identify EVERY grammatical, spelling, punctuation, and style error
-4. Categorize severity: "minor" (typos, style), "moderate" (grammar issues), "major" (serious errors)
-5. Provide exact character positions (startIndex, endIndex) for each error
-6. Calculate accurate scores based on error count and severity
+STRICT RULES:
+1. ONLY mark something as an error if it's grammatically WRONG
+2. DO NOT suggest improvements, clarifications, or better ways to say things
+3. DO NOT ask for more information or context
+4. Work with what's given - correct the grammar based only on what's written
+5. If a sentence is grammatically correct, DO NOT include it in errors (even if it could be "better")
+6. Explanations: 1 short sentence in ENGLISH explaining the grammar rule
+7. Corrections in ${language}
 
-Output ONLY valid JSON in this exact structure:
+WHAT IS AN ERROR:
+✅ Wrong verb conjugation: "I goed" → "I went"
+✅ Spelling mistake: "recieve" → "receive" 
+✅ Missing word: "I to school" → "I go to school"
+✅ Wrong word order: "I happy am" → "I am happy"
+✅ Agreement error: "He go" → "He goes"
+
+WHAT IS NOT AN ERROR:
+❌ "I am from Salem, Tamil Nadu" - This is CORRECT. Don't ask for more details.
+❌ "I like pizza" - This is CORRECT. Don't suggest adding adjectives.
+❌ Short sentences - They're fine if grammatically correct.
+❌ Simple language - Not an error.
+❌ Lack of details - NOT YOUR JOB to ask for more.
+
+SEVERITY:
+- minor: Small typos, capitalization
+- moderate: Wrong verb forms, missing articles, comma errors
+- major: Completely wrong sentence structure, missing words that change meaning
+
+EXPLANATION EXAMPLES:
+✅ "Missing article 'the' before noun."
+✅ "Wrong verb form - use past tense 'went'."
+✅ "Misspelled word."
+❌ "You should specify which city..." - NO! Not your job!
+❌ "Consider adding more details..." - NO!
+
+Output ONLY valid JSON:
 {
   "writingErrors": [
     {
-      "errorText": "exact problematic text from original",
-      "correction": "corrected version in ${language}",
-      "explanation": "What's wrong and why (in ENGLISH)",
+      "errorText": "exact wrong text",
+      "correction": "fixed version",
+      "explanation": "Brief grammar rule (max 10 words)",
       "severity": "minor" | "moderate" | "major",
       "startIndex": 0,
-      "endIndex": 5,
-      "category": "Grammar" | "Spelling" | "Punctuation" | "Style" | "Word Choice"
+      "endIndex": 0,
+      "category": "Grammar" | "Spelling" | "Punctuation"
     }
   ],
-  "correctedText": "The complete corrected passage in ${language}",
+  "correctedText": "Full corrected text",
   "metrics": {
-    "wordsSpoken": 0,
-    "sentenceCount": 0,
-    "grammarScore": 0-100,
-    "vocabularyScore": 0-100,
-    "coherenceScore": 0-100,
+    "wordsSpoken": 100,
+    "sentenceCount": 5,
+    "grammarScore": 85,
+    "vocabularyScore": 80,
+    "coherenceScore": 90,
     "totalSpeakingTime": "N/A",
     "actualDuration": "N/A",
     "speechPace": 0,
@@ -290,15 +317,27 @@ Output ONLY valid JSON in this exact structure:
     "pauseCount": 0
   },
   "feedback": {
-    "summary": "Brief topic summary",
-    "strengths": ["array of positive aspects"],
-    "improvements": ["array of areas to work on"],
-    "actionItems": ["specific practice recommendations"],
-    "closingNote": "Encouraging detailed feedback paragraph"
+    "summary": "Topic summary",
+    "strengths": ["Good points"],
+    "improvements": ["Grammar areas to practice"],
+    "actionItems": ["Practice tips"],
+    "closingNote": "Encouraging note"
   }
 }`;
 
-    const userPrompt = `Analyze this ${language} writing and find all errors:\n\n${writtenText}`;
+    const userPrompt = `Fix ONLY the grammar, spelling, and punctuation errors in this ${language} text.
+
+DO NOT:
+- Suggest improvements
+- Ask for clarification
+- Request more details
+- Say something "could be better"
+
+Work with what's given. If it's grammatically correct, don't mark it as an error.
+
+Text:
+
+${writtenText}`;
 
     const analysisPromise = groq.chat.completions.create({
       messages: [
@@ -325,20 +364,137 @@ Output ONLY valid JSON in this exact structure:
 
     const parsedResult = JSON.parse(content);
     
+    console.log('=== WRITING ANALYSIS DEBUG ===');
+    console.log('Parsed Result:', JSON.stringify(parsedResult, null, 2));
+    console.log('Grammar Score from AI:', parsedResult.metrics?.grammarScore);
+    console.log('Vocabulary Score from AI:', parsedResult.metrics?.vocabularyScore);
+    console.log('Coherence Score from AI:', parsedResult.metrics?.coherenceScore);
+    console.log('==============================');
+    
     // Ensure word and sentence count
     const wordCount = writtenText.trim().split(/\s+/).filter(w => w.length > 0).length;
     const sentenceCount = writtenText.split(/[.!?]+/).filter(s => s.trim().length > 0).length;
 
+    // Fix error positions by finding errorText in original
+    const errors = (parsedResult.writingErrors || []).map((error: any, idx: number) => {
+      // Find the error text in the original
+      const errorText = error.errorText?.trim();
+      if (!errorText) return error;
+      
+      // Search for the error text (case-insensitive to handle minor variations)
+      let startIndex = writtenText.indexOf(errorText);
+      
+      // If not found, try case-insensitive search
+      if (startIndex === -1) {
+        const lowerText = writtenText.toLowerCase();
+        const lowerError = errorText.toLowerCase();
+        startIndex = lowerText.indexOf(lowerError);
+      }
+      
+      // If still not found, try to find first few words
+      if (startIndex === -1) {
+        const firstWords = errorText.split(/\s+/).slice(0, 3).join(' ');
+        startIndex = writtenText.indexOf(firstWords);
+      }
+      
+      // Calculate end index
+      const endIndex = startIndex !== -1 ? startIndex + errorText.length : 0;
+      
+      return {
+        ...error,
+        startIndex: Math.max(0, startIndex),
+        endIndex: Math.max(0, endIndex)
+      };
+    }).filter((error: any) => error.startIndex >= 0 && error.endIndex > error.startIndex);
+    
+    console.log('=== ERROR POSITIONS CALCULATED ===');
+    console.log('Number of errors with valid positions:', errors.length);
+    console.log('===================================');
+    
+    // Calculate scores with fallback logic
+    // Calculate grammar score based on errors if AI didn't provide it
+    let grammarScore = parsedResult.metrics?.grammarScore;
+    if (grammarScore === undefined || grammarScore === null || grammarScore === 0) {
+      // Calculate based on errors
+      let deductions = 0;
+      errors.forEach((error: any) => {
+        if (error.severity === 'minor') deductions += 3;
+        else if (error.severity === 'moderate') deductions += 7;
+        else if (error.severity === 'major') deductions += 15;
+      });
+      // Penalty based on error density (errors per 100 words)
+      const errorDensity = (errors.length / wordCount) * 100;
+      if (errorDensity > 20) deductions += 10; // Very error-prone
+      else if (errorDensity > 10) deductions += 5; // Quite a few errors
+      
+      grammarScore = Math.max(0, Math.min(100, 100 - deductions));
+    }
+    
+    // Calculate vocabulary score if not provided
+    let vocabularyScore = parsedResult.metrics?.vocabularyScore;
+    if (vocabularyScore === undefined || vocabularyScore === null || vocabularyScore === 0) {
+      // Base score on word variety and length
+      const uniqueWords = new Set(writtenText.toLowerCase().match(/\b\w+\b/g) || []);
+      const varietyRatio = uniqueWords.size / wordCount;
+      const avgWordLength = writtenText.replace(/[^a-zA-Z]/g, '').length / wordCount;
+      
+      vocabularyScore = Math.round(
+        Math.min(100, 
+          (varietyRatio * 60) + // Variety counts for 60%
+          (Math.min(avgWordLength / 6, 1) * 30) + // Word complexity for 30%
+          10 // Base score for attempting
+        )
+      );
+      vocabularyScore = Math.max(50, vocabularyScore); // Minimum 50 for effort
+    }
+    
+    // Calculate coherence score if not provided
+    let coherenceScore = parsedResult.metrics?.coherenceScore;
+    if (coherenceScore === undefined || coherenceScore === null || coherenceScore === 0) {
+      // Base on sentence structure and length consistency
+      const sentences = writtenText.split(/[.!?]+/).filter(s => s.trim().length > 0);
+      const avgSentenceLength = wordCount / Math.max(sentenceCount, 1);
+      
+      // Good sentence length is 15-20 words
+      let coherenceBase = 70;
+      if (avgSentenceLength >= 10 && avgSentenceLength <= 25) {
+        coherenceBase = 85;
+      } else if (avgSentenceLength < 5 || avgSentenceLength > 35) {
+        coherenceBase = 60;
+      }
+      
+      // Penalize for too many errors which affect coherence
+      const coherencePenalty = errors.filter((e: any) => 
+        e.category === 'Grammar' || e.category === 'Punctuation'
+      ).length * 2;
+      
+      coherenceScore = Math.max(40, Math.min(100, coherenceBase - coherencePenalty));
+    }
+
+    // If correctedText doesn't preserve line breaks, use original formatting
+    let correctedText = parsedResult.correctedText || writtenText;
+    
+    // Verify formatting is preserved (check if line breaks exist in original)
+    const originalHasLineBreaks = writtenText.includes('\n');
+    const correctedHasLineBreaks = correctedText.includes('\n');
+    
+    // If original had line breaks but corrected doesn't, try to preserve structure
+    if (originalHasLineBreaks && !correctedHasLineBreaks) {
+      console.warn('AI removed line breaks - attempting to preserve original structure');
+      // Use original text as fallback if AI destroyed formatting
+      correctedText = writtenText;
+    }
+
     // Build the session data structure
     const sessionData: Partial<SessionData> = {
-      writingErrors: parsedResult.writingErrors || [],
-      correctedText: parsedResult.correctedText || writtenText,
+      writingErrors: errors,
+      correctedText: correctedText,
       metrics: {
         wordsSpoken: wordCount,
         sentenceCount: sentenceCount,
-        grammarScore: parsedResult.metrics?.grammarScore || 0,
-        vocabularyScore: parsedResult.metrics?.vocabularyScore || 0,
-        coherenceScore: parsedResult.metrics?.coherenceScore || 0,
+        grammarScore: Math.round(grammarScore),
+        vocabularyScore: Math.round(vocabularyScore),
+        coherenceScore: Math.round(coherenceScore),
         totalSpeakingTime: "N/A",
         actualDuration: "N/A",
         speechPace: 0,
@@ -357,6 +513,12 @@ Output ONLY valid JSON in this exact structure:
       }
     };
 
+    console.log('=== FINAL METRICS ===');
+    console.log('Grammar:', sessionData.metrics?.grammarScore);
+    console.log('Vocabulary:', sessionData.metrics?.vocabularyScore);
+    console.log('Coherence:', sessionData.metrics?.coherenceScore);
+    console.log('====================');
+
     return sessionData;
 
   } catch (error) {
@@ -364,15 +526,20 @@ Output ONLY valid JSON in this exact structure:
     const wordCount = writtenText?.trim().split(/\s+/).filter(w => w.length > 0).length || 0;
     const sentenceCount = writtenText?.split(/[.!?]+/).filter(s => s.trim().length > 0).length || 0;
     
+    // Provide reasonable default scores even on error
+    const uniqueWords = new Set(writtenText?.toLowerCase().match(/\b\w+\b/g) || []);
+    const varietyRatio = wordCount > 0 ? uniqueWords.size / wordCount : 0;
+    const defaultVocabScore = Math.max(50, Math.min(80, Math.round(varietyRatio * 100)));
+    
     return {
       writingErrors: [],
       correctedText: writtenText,
       metrics: {
         wordsSpoken: wordCount,
         sentenceCount: sentenceCount,
-        grammarScore: 0,
-        vocabularyScore: 0,
-        coherenceScore: 0,
+        grammarScore: 70, // Default reasonable score
+        vocabularyScore: defaultVocabScore,
+        coherenceScore: 65, // Default reasonable score
         totalSpeakingTime: "N/A",
         actualDuration: "N/A",
         speechPace: 0,
@@ -383,11 +550,11 @@ Output ONLY valid JSON in this exact structure:
       },
       transcript: [],
       feedback: {
-        summary: "Analysis encountered an error.",
-        strengths: [],
+        summary: "Analysis encountered an error but your writing was submitted.",
+        strengths: ["You completed a writing practice session"],
         improvements: ["Try writing more clearly", "Check your grammar"],
         actionItems: ["Practice basic sentence structure"],
-        closingNote: "Unable to analyze the text. Please try again."
+        closingNote: "Unable to perform detailed analysis. Please try again for comprehensive feedback."
       }
     };
   }

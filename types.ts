@@ -50,6 +50,7 @@ export interface SessionData {
   sessionType: 'speaking' | 'writing'; // Type of practice session
   videoUrl?: string; // Blob URL for runtime video playback
   audioUrl?: string; // Extracted audio for AI processing
+  imageUrl?: string; // Uploaded image URL for writing sessions
   writtenText?: string; // Original text for writing sessions
   correctedText?: string; // Fully corrected version for writing sessions
   writingErrors?: WritingError[]; // Detailed errors for writing sessions
