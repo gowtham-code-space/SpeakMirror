@@ -105,40 +105,58 @@ export const analyzeAudioSession = async (
     // Step 2: Analyze Transcript using fast 8B model (WITH TIMEOUT)
     const modelName = 'llama-3.1-8b-instant';
     
-    const systemPrompt = `Speech Coach analyzing ${language} practice. Output VALID JSON ONLY:
-    - All tips/explanations in ENGLISH
-    - Corrections in ${language}
-    - Calculate confidence/clarity from transcript quality
-    
-    Output this JSON structure:
+    const systemPrompt = `You are a ${language} speech coach analyzing a practice session. Your task is to provide comprehensive feedback.
+
+CRITICAL REQUIREMENTS:
+1. All tips/explanations MUST be in ENGLISH
+2. All corrections MUST be in ${language}
+3. You MUST calculate ACTUAL scores (never use 0 unless speech is completely inaudible)
+4. Confidence score: Based on fluency, hesitation, pace, and certainty in speech
+5. Clarity score: Based on pronunciation, articulation, and intelligibility
+6. Each transcript segment MUST have a confidence score (typically 60-95 for normal speech)
+7. You MUST provide at least 2-3 strengths and 2-3 improvements
+8. The closingNote MUST be a detailed, encouraging paragraph (minimum 2 sentences)
+
+SCORING GUIDELINES:
+- Confidence 85-100: Fluent, no hesitation, natural pace
+- Confidence 70-84: Generally confident but some hesitation
+- Confidence 50-69: Noticeable hesitation or uncertainty
+- Confidence below 50: Very hesitant or choppy speech
+
+- Clarity 85-100: Crystal clear pronunciation
+- Clarity 70-84: Clear with minor lapses
+- Clarity 50-69: Understandable but some unclear parts
+- Clarity below 50: Difficult to understand
+
+Output this EXACT JSON structure (NO PLACEHOLDERS, ALL FIELDS REQUIRED):
+{
+  "transcript": [
     {
-      "transcript": [
-        {
-          "timestamp": "MM:SS (Start time)",
-          "original": "sentence text",
-          "corrected": "corrected text",
-          "confidence": 0-100, // integer
-          "tip": "coaching tip in ENGLISH only"
-        }
-      ],
-      "metrics": {
-        "totalSpeakingTime": "string e.g. 2m 30s",
-        "actualDuration": "string e.g. 2m 30s",
-        "speechPace": 0, // integer WPM
-        "wordsSpoken": 0, // total word count integer
-        "clarityScore": 0, // integer 0-100
-        "confidenceScore": 0, // integer 0-100
-        "fillerWordCount": 0, // integer
-        "pauseCount": 0 // integer number of significant pauses
-      },
-      "feedback": {
-        "summary": "Neutral summary of the topic discussed",
-        "strengths": ["string"],
-        "improvements": ["string"],
-        "actionItems": ["string"],
-        "closingNote": "Detailed comprehensive feedback paragraph"
-      }
-    }`;
+      "timestamp": "MM:SS",
+      "original": "exact spoken text",
+      "corrected": "grammatically correct version in ${language}",
+      "confidence": 75,
+      "tip": "specific coaching tip in ENGLISH"
+    }
+  ],
+  "metrics": {
+    "totalSpeakingTime": "Xm Ys",
+    "actualDuration": "Xm Ys",
+    "speechPace": 120,
+    "wordsSpoken": 50,
+    "clarityScore": 78,
+    "confidenceScore": 82,
+    "fillerWordCount": 3,
+    "pauseCount": 5
+  },
+  "feedback": {
+    "summary": "Brief topic summary (what they talked about)",
+    "strengths": ["Strength 1", "Strength 2", "Strength 3"],
+    "improvements": ["Area to improve 1", "Area to improve 2"],
+    "actionItems": ["Practice tip 1", "Practice tip 2"],
+    "closingNote": "Detailed encouraging paragraph with specific feedback and motivation"
+  }
+}`;
 
     const userPrompt = `Here is the raw transcript with timestamps of the session:\n\n${structuredTranscript}`;
 
@@ -150,12 +168,12 @@ export const analyzeAudioSession = async (
       ],
       model: modelName,
       response_format: { type: "json_object" },
-      temperature: 0.2,
-      max_tokens: 2000
+      temperature: 0.3,
+      max_tokens: 3000
     });
 
     const analysisTimeoutPromise = new Promise((_, reject) =>
-      setTimeout(() => reject(new Error("Analysis timeout (>20s). Using simplified analysis.")), 20000)
+      setTimeout(() => reject(new Error("Analysis timeout (>30s). Using simplified analysis.")), 30000)
     );
 
     const completion = await Promise.race([
@@ -166,7 +184,28 @@ export const analyzeAudioSession = async (
     const content = completion.choices[0]?.message?.content;
     if (!content) throw new Error("No analysis response from AI");
 
+    console.log('=== RAW AI RESPONSE ===');
+    console.log(content);
+    console.log('=======================');
+
     const parsedResult = JSON.parse(content) as Partial<SessionData>;
+    
+    console.log('=== PARSED RESULT ===');
+    console.log('Transcript length:', parsedResult.transcript?.length || 0);
+    console.log('Metrics:', JSON.stringify(parsedResult.metrics, null, 2));
+    console.log('Feedback:', JSON.stringify(parsedResult.feedback, null, 2));
+    console.log('====================');
+    
+    // Fix missing confidence scores in transcript segments
+    if (parsedResult.transcript && parsedResult.transcript.length > 0) {
+      parsedResult.transcript = parsedResult.transcript.map(seg => ({
+        ...seg,
+        confidence: (seg.confidence && seg.confidence > 0 && seg.confidence <= 100) 
+          ? seg.confidence 
+          : 75 // Default to 75% if missing or invalid
+      }));
+      console.log('Ensured all transcript segments have valid confidence scores');
+    }
     
     // VALIDATION: Ensure confidence and clarity scores are extracted from transcript
     // If no speech detected, return 0 instead of arbitrary fallback
@@ -175,15 +214,49 @@ export const analyzeAudioSession = async (
       const clarity = parsedResult.metrics.clarityScore;
       const hasTranscript = parsedResult.transcript && parsedResult.transcript.length > 0;
       
-      // If confidence is 0, null, undefined, or invalid - calculate from transcript segments
-      if (!confidence || confidence === 0 || confidence < 1 || confidence > 100) {
-        if (hasTranscript) {
-          const avgConfidence = Math.round(
-            parsedResult.transcript.reduce((acc, seg) => acc + (seg.confidence || 0), 0) / 
-            parsedResult.transcript.length
+      // Calculate baseline scores from transcript segments if available
+      let calculatedConfidence = 0;
+      let calculatedClarity = 0;
+      
+      if (hasTranscript) {
+        // Calculate from individual segment confidence scores
+        const validSegments = parsedResult.transcript.filter(seg => 
+          seg.confidence && seg.confidence > 0 && seg.confidence <= 100
+        );
+        
+        if (validSegments.length > 0) {
+          calculatedConfidence = Math.round(
+            validSegments.reduce((acc, seg) => acc + seg.confidence, 0) / validSegments.length
           );
-          parsedResult.metrics.confidenceScore = Math.max(0, Math.min(100, avgConfidence));
+          // Clarity often mirrors confidence but can be slightly different
+          calculatedClarity = Math.round(
+            validSegments.reduce((acc, seg) => acc + (seg.confidence || 0), 0) / validSegments.length
+          );
+        } else {
+          // No valid segment scores - estimate from presence of speech
+          // If we have transcript text, assume moderate quality (70%)
+          const totalWords = parsedResult.transcript.reduce((acc, seg) => 
+            acc + seg.original.split(' ').filter(w => w.length > 0).length, 0
+          );
+          
+          if (totalWords > 0) {
+            // Default to moderate scores if speech was detected
+            calculatedConfidence = 70;
+            calculatedClarity = 70;
+            console.log('No segment scores found, defaulting to 70% based on detected speech');
+          }
+        }
+      }
+      
+      // If confidence is missing or invalid - use calculated or default
+      if (!confidence || confidence === 0 || confidence < 1 || confidence > 100) {
+        if (hasTranscript && calculatedConfidence > 0) {
+          parsedResult.metrics.confidenceScore = calculatedConfidence;
           console.log(`Confidence calculated from transcript: ${parsedResult.metrics.confidenceScore}%`);
+        } else if (hasTranscript) {
+          // Have transcript but no valid scores - use reasonable default
+          parsedResult.metrics.confidenceScore = 70;
+          console.log(`Confidence set to default 70% (speech detected but no segment scores)`);
         } else {
           // No speech detected - set to 0
           parsedResult.metrics.confidenceScore = 0;
@@ -193,18 +266,38 @@ export const analyzeAudioSession = async (
       
       // Same validation for clarity
       if (!clarity || clarity === 0 || clarity < 1 || clarity > 100) {
-        if (hasTranscript) {
-          const avgClarity = Math.round(
-            parsedResult.transcript.reduce((acc, seg) => acc + (seg.confidence || 0), 0) / 
-            parsedResult.transcript.length
-          );
-          parsedResult.metrics.clarityScore = Math.max(0, Math.min(100, avgClarity));
+        if (hasTranscript && calculatedClarity > 0) {
+          parsedResult.metrics.clarityScore = calculatedClarity;
           console.log(`Clarity calculated from transcript: ${parsedResult.metrics.clarityScore}%`);
+        } else if (hasTranscript) {
+          // Have transcript but no valid scores - use reasonable default
+          parsedResult.metrics.clarityScore = 70;
+          console.log(`Clarity set to default 70% (speech detected but no segment scores)`);
         } else {
           // No speech detected - set to 0
           parsedResult.metrics.clarityScore = 0;
           console.warn(`No speech detected - clarity set to 0%`);
         }
+      }
+      
+      // Validate feedback is present
+      if (!parsedResult.feedback || !parsedResult.feedback.summary) {
+        console.warn('Missing or invalid feedback from AI - providing defaults');
+        parsedResult.feedback = {
+          summary: parsedResult.feedback?.summary || "Practice session completed",
+          strengths: parsedResult.feedback?.strengths?.length > 0 ? parsedResult.feedback.strengths : [
+            "You completed a practice session"
+          ],
+          improvements: parsedResult.feedback?.improvements?.length > 0 ? parsedResult.feedback.improvements : [
+            "Practice speaking more regularly",
+            "Focus on clarity and pace"
+          ],
+          actionItems: parsedResult.feedback?.actionItems?.length > 0 ? parsedResult.feedback.actionItems : [
+            "Record yourself daily",
+            "Review your sessions for improvement"
+          ],
+          closingNote: parsedResult.feedback?.closingNote || "Keep practicing to improve your language skills!"
+        };
       }
     }
 
@@ -212,9 +305,12 @@ export const analyzeAudioSession = async (
 
   } catch (error) {
     console.error("Groq Analysis Failed:", error);
+    const errorMessage = error instanceof Error ? error.message : 'Unknown error';
+    console.error("Error details:", errorMessage);
+    console.error("Returning fallback analysis data...");
+    
     // Return fallback session data instead of throwing
     // This ensures the app doesn't crash and user gets feedback
-    console.error("Returning fallback analysis data...");
     return {
       metrics: {
         totalSpeakingTime: "0m 0s",
@@ -228,11 +324,21 @@ export const analyzeAudioSession = async (
       },
       transcript: [],
       feedback: {
-        summary: "Analysis encountered an error or no speech was detected.",
-        strengths: [],
-        improvements: ["Speak clearly and ensure microphone is working", "Try recording again with audible speech"],
-        actionItems: ["Check microphone permissions", "Speak louder and more clearly"],
-        closingNote: "No speech was detected in this recording. Please check your microphone and try again."
+        summary: `Analysis failed: ${errorMessage.includes('timeout') ? 'Request timed out' : 'Processing error'}`,
+        strengths: ["You attempted a practice session"],
+        improvements: [
+          "Try recording a shorter session (under 3 minutes)",
+          "Speak clearly and ensure your microphone is working",
+          "Check your internet connection"
+        ],
+        actionItems: [
+          "Test your microphone before recording",
+          "Keep sessions under 3 minutes for faster processing",
+          "Try recording in a quiet environment"
+        ],
+        closingNote: errorMessage.includes('timeout') 
+          ? "The analysis took too long to complete. Try recording a shorter session (2-3 minutes) for faster results. Your recording was saved but couldn't be analyzed this time."
+          : "We encountered an error analyzing your session. This could be due to audio quality or network issues. Please check your microphone and internet connection, then try again with a clear recording."
       }
     };
   }
