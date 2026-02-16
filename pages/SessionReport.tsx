@@ -713,24 +713,24 @@ const SessionReport: React.FC<SessionReportProps> = ({ session, onBack }) => {
       ) : (
         // Speaking-specific metrics
         <div className="grid grid-cols-2 md:grid-cols-5 gap-4 mb-8">
-          <div className={`p-6 rounded-2xl border-2 flex flex-col items-center justify-center text-center shadow-lg ${getScoreColor(session.metrics.confidenceScore)}`}>
-            <div className="text-4xl font-bold mb-2">{session.metrics.confidenceScore}%</div>
+          <div className={`p-6 rounded-2xl border-2 flex flex-col items-center justify-center text-center shadow-lg ${getScoreColor(session.metrics?.confidenceScore || 0)}`}>
+            <div className="text-4xl font-bold mb-2">{session.metrics?.confidenceScore || 0}%</div>
             <div className="text-xs font-bold uppercase tracking-wider opacity-90">Confidence</div>
           </div>
-          <div className={`p-6 rounded-2xl border-2 flex flex-col items-center justify-center text-center shadow-lg ${getScoreColor(session.metrics.clarityScore)}`}>
-            <div className="text-4xl font-bold mb-2">{session.metrics.clarityScore}%</div>
+          <div className={`p-6 rounded-2xl border-2 flex flex-col items-center justify-center text-center shadow-lg ${getScoreColor(session.metrics?.clarityScore || 0)}`}>
+            <div className="text-4xl font-bold mb-2">{session.metrics?.clarityScore || 0}%</div>
             <div className="text-xs font-bold uppercase tracking-wider opacity-90">Clarity</div>
           </div>
           <div className="bg-white p-6 rounded-2xl border-2 border-blue-200 flex flex-col items-center justify-center text-center shadow-lg">
-            <div className="text-4xl font-bold text-blue-600 mb-2">{session.metrics.wordsSpoken || 0}</div>
+            <div className="text-4xl font-bold text-blue-600 mb-2">{session.metrics?.wordsSpoken || 0}</div>
             <div className="text-xs font-bold uppercase tracking-wider text-slate-500">Words</div>
           </div>
           <div className="bg-white p-6 rounded-2xl border-2 border-slate-200 flex flex-col items-center justify-center text-center shadow-lg">
-            <div className="text-4xl font-bold text-slate-900 mb-2">{session.metrics.fillerWordCount}</div>
+            <div className="text-4xl font-bold text-slate-900 mb-2">{session.metrics?.fillerWordCount || 0}</div>
             <div className="text-xs font-bold uppercase tracking-wider text-slate-500">Fillers</div>
           </div>
           <div className="bg-white p-6 rounded-2xl border-2 border-purple-200 flex flex-col items-center justify-center text-center shadow-lg">
-            <div className="text-4xl font-bold text-purple-600 mb-2">{session.metrics.speechPace}</div>
+            <div className="text-4xl font-bold text-purple-600 mb-2">{session.metrics?.speechPace || 0}</div>
             <div className="text-xs font-bold uppercase tracking-wider text-slate-500">WPM</div>
           </div>
         </div>

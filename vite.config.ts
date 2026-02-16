@@ -9,8 +9,8 @@ export default defineConfig(({ mode }) => {
         port: 3000,
         host: '0.0.0.0',
         headers: {
-          'Cross-Origin-Embedder-Policy': 'unsafe-none',
-          'Cross-Origin-Opener-Policy': 'same-origin-allow-popups',
+          'Cross-Origin-Embedder-Policy': 'require-corp',
+          'Cross-Origin-Opener-Policy': 'same-origin',
         },
       },
       plugins: [react()],
@@ -18,6 +18,9 @@ export default defineConfig(({ mode }) => {
         'process.env.API_KEY': JSON.stringify(env.GROQ_API_KEY),
         'process.env.GROQ_API_KEY': JSON.stringify(env.GROQ_API_KEY),
         'process.env.DEEPGRAM_API_KEY': JSON.stringify(env.DEEPGRAM_API_KEY)
+      },
+      optimizeDeps: {
+        exclude: ['@ffmpeg/ffmpeg', '@ffmpeg/util']
       },
       resolve: {
         alias: {

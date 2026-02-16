@@ -47,6 +47,11 @@ export const analyzeAudioSession = async (
   mimeType: string = 'audio/webm'
 ): Promise<Partial<SessionData>> => {
   
+  console.log('🎯 === STARTING ANALYSIS ===');
+  console.log('Language:', language);
+  console.log('MIME type:', mimeType);
+  console.log('Audio size:', (audioBase64.length / 1024).toFixed(2), 'KB');
+  
   try {
     // Step 1: Transcribe Audio using Groq Whisper (WITH TIMEOUT)
     // Force extension based on mimeType to help API detect format if header is ambiguous
@@ -68,18 +73,20 @@ export const analyzeAudioSession = async (
     // Default to 'en' if not found
     const isoLanguage = languageMap[language] || 'en';
 
-    // Add timeout wrapper for transcription (30 seconds - optimized for speed)
+    // Add timeout wrapper for transcription (3 minutes for better quality)
     const transcriptionPromise = groq.audio.transcriptions.create({
       file: audioFile,
       model: "whisper-large-v3-turbo",
       language: isoLanguage,
       response_format: "verbose_json",
-      prompt: `${language} practice session. Transcribe accurately.`,
-      temperature: 0.0
+      // Optimized prompt to capture ALL speech including quiet parts
+      prompt: `${language} practice session. Transcribe all speech completely, including pauses and transitions. Capture every word spoken.`,
+      temperature: 0.2,  // Slightly higher for better handling of unclear audio
+      timestamp_granularities: ["segment"]  // Better segmentation
     });
 
     const timeoutPromise = new Promise((_, reject) =>
-      setTimeout(() => reject(new Error("Transcription timeout (>30s). Try a shorter recording.")), 30000)
+      setTimeout(() => reject(new Error("Transcription timeout (>3min). Your video might be too long or the file size is too large. Try a shorter recording.")), 180000)
     );
 
     const transcriptionCompletion = await Promise.race([
@@ -92,6 +99,11 @@ export const analyzeAudioSession = async (
       throw new Error("Transcription failed or was empty.");
     }
 
+    console.log(`✅ Transcription complete: ${data.segments?.length || 0} segments captured`);
+    console.log(`   Duration: ${data.duration?.toFixed(1) || 'unknown'}s`);
+    console.log(`   Language detected: ${data.language || isoLanguage}`);
+    console.log(`   Text preview: ${data.text?.substring(0, 100)}...`);
+
     if (data.segments) {
       structuredTranscript = data.segments.map((s: any) => {
       const start = new Date(s.start * 1000).toISOString().substr(14, 5);
@@ -103,40 +115,69 @@ export const analyzeAudioSession = async (
     }
 
     // Step 2: Analyze Transcript using fast 8B model (WITH TIMEOUT)
+    console.log('🤖 === SENDING TO AI FOR ANALYSIS ===');
+    console.log('Structured transcript length:', structuredTranscript.length, 'chars');
+    
     const modelName = 'llama-3.1-8b-instant';
     
-    const systemPrompt = `You are a ${language} speech coach analyzing a practice session. Your task is to provide comprehensive feedback.
+    const systemPrompt = `You are a ${language} speech coach analyzing a practice session. Your job is to READ THE TRANSCRIPT CAREFULLY and provide SPECIFIC feedback about what the person ACTUALLY SAID.
 
-CRITICAL REQUIREMENTS:
-1. All tips/explanations MUST be in ENGLISH
-2. All corrections MUST be in ${language}
-3. You MUST calculate ACTUAL scores (never use 0 unless speech is completely inaudible)
-4. Confidence score: Based on fluency, hesitation, pace, and certainty in speech
-5. Clarity score: Based on pronunciation, articulation, and intelligibility
-6. Each transcript segment MUST have a confidence score (typically 60-95 for normal speech)
-7. You MUST provide at least 2-3 strengths and 2-3 improvements
-8. The closingNote MUST be a detailed, encouraging paragraph (minimum 2 sentences)
+🚨 CRITICAL: READ THE TRANSCRIPT AND SUMMARIZE WHAT THEY TALKED ABOUT! 🚨
 
-SCORING GUIDELINES:
-- Confidence 85-100: Fluent, no hesitation, natural pace
-- Confidence 70-84: Generally confident but some hesitation
-- Confidence 50-69: Noticeable hesitation or uncertainty
-- Confidence below 50: Very hesitant or choppy speech
+SCORING PHILOSOPHY - BE ENCOURAGING:
+- This is practice, not a test. Give realistic scores that encourage improvement.
+- If someone speaks clearly and completes sentences: 80-90% scores
+- Only give low scores (<70%) if speech is genuinely difficult to understand
+- Most practice sessions should score 75-90% to encourage continued practice
 
-- Clarity 85-100: Crystal clear pronunciation
-- Clarity 70-84: Clear with minor lapses
-- Clarity 50-69: Understandable but some unclear parts
-- Clarity below 50: Difficult to understand
+SCORING GUIDELINES (BE GENEROUS):
+Confidence Score:
+- 90-100: Very fluent, confident, natural speech with minimal hesitation
+- 80-89: Confident and clear with occasional brief pauses
+- 70-79: Generally good but some hesitation or uncertainty
+- 60-69: Noticeable hesitation but understandable
+- Below 60: Very hesitant or fragmented
 
-Output this EXACT JSON structure (NO PLACEHOLDERS, ALL FIELDS REQUIRED):
+Clarity Score:
+- 90-100: Excellent pronunciation, easy to understand
+- 80-89: Clear and understandable with minor accent
+- 70-79: Mostly clear but some pronunciation issues
+- 60-69: Understandable but needs pronunciation work
+- Below 60: Difficult to understand
+
+⚠️ FORBIDDEN - DO NOT WRITE THESE:
+❌ "Practice session completed"
+❌ "You introduced yourself and shared personal information" (TOO VAGUE!)
+❌ "You completed a practice session"
+❌ "Practice speaking more regularly"
+
+✅ REQUIRED - READ THE TRANSCRIPT AND BE SPECIFIC:
+Summary: Quote or paraphrase what they ACTUALLY said. Examples:
+- "You talked about your hometown Salem in Tamil Nadu, your family, and your hobbies like cricket"
+- "You described your daily routine, including waking up at 7am and going to work"
+- "You shared your opinion about movies and mentioned your favorite actor"
+- "You explained how to cook a traditional dish from your culture"
+
+Strengths: Reference ACTUAL words/phrases they used:
+- "Good use of the word 'challenging' to describe your work"
+- "You used past tense correctly when saying 'I went to school'"
+- "Clear pronunciation of difficult words like 'necessary' and 'information'"
+- "You spoke ${data.segments?.length || 0} continuous segments without long pauses"
+
+Improvements: Based on ACTUAL ERRORS in the transcript:
+- If you see "I goed": "Watch irregular verbs - 'go' becomes 'went' in past tense"
+- If you see hesitation: "Try to reduce 'um' and 'uh' - you used them 5 times"
+- If speech is slow: "Your pace was 80 WPM - try to speak a bit faster (aim for 120+ WPM)"
+
+Output EXACT JSON:
 {
   "transcript": [
     {
       "timestamp": "MM:SS",
-      "original": "exact spoken text",
-      "corrected": "grammatically correct version in ${language}",
-      "confidence": 75,
-      "tip": "specific coaching tip in ENGLISH"
+      "original": "exact text",
+      "corrected": "corrected text in ${language}",
+      "confidence": 85,
+      "tip": "specific tip for THIS segment"
     }
   ],
   "metrics": {
@@ -144,23 +185,41 @@ Output this EXACT JSON structure (NO PLACEHOLDERS, ALL FIELDS REQUIRED):
     "actualDuration": "Xm Ys",
     "speechPace": 120,
     "wordsSpoken": 50,
-    "clarityScore": 78,
-    "confidenceScore": 82,
-    "fillerWordCount": 3,
+    "clarityScore": 85,
+    "confidenceScore": 88,
+    "fillerWordCount": 2,
     "pauseCount": 5
   },
   "feedback": {
-    "summary": "Brief topic summary (what they talked about)",
-    "strengths": ["Strength 1", "Strength 2", "Strength 3"],
-    "improvements": ["Area to improve 1", "Area to improve 2"],
-    "actionItems": ["Practice tip 1", "Practice tip 2"],
-    "closingNote": "Detailed encouraging paragraph with specific feedback and motivation"
+    "summary": "SPECIFIC description of topics from transcript (Quote what they said!)",
+    "strengths": ["Specific strength with example", "Another real strength", "Third strength"],
+    "improvements": ["Real improvement from transcript", "Another specific area"],
+    "actionItems": ["Targeted exercise", "Another practice task"],
+    "closingNote": "Encouraging paragraph referencing SPECIFIC CONTENT from their speech"
   }
 }`;
 
-    const userPrompt = `Here is the raw transcript with timestamps of the session:\n\n${structuredTranscript}`;
+    const userPrompt = `Analyze this ${language} speech practice session. The person spoke for ${Math.floor(data.duration || 0)} seconds and said ${data.segments?.length || 0} segments.
 
-    // Wrap LLM completion in timeout (20 seconds - optimized for speed)
+📋 TRANSCRIPT (Read this carefully and summarize what they talked about):
+${structuredTranscript}
+
+YOUR TASK:
+1. READ the transcript above - what did they talk about? (family, hobbies, work, daily life, etc.)
+2. Write a summary that describes THEIR SPECIFIC TOPICS (not "introduced yourself")
+3. Find ACTUAL words and phrases they used well
+4. Identify REAL grammar or vocabulary mistakes
+5. Give scores of 80-90% if speech is clear and understandable (this is practice, be encouraging!)
+
+IMPORTANT: 
+- The "summary" field should describe WHAT TOPICS they discussed based on the transcript
+- Quote or reference specific things they said
+- Give realistic, encouraging scores (80-90% for decent practice)
+- NO generic phrases like "introduced yourself" unless that's literally all they said
+
+Return the complete JSON with personalized analysis.`;
+
+    // Wrap LLM completion in timeout (1 minute for thorough analysis)
     const analysisPromise = groq.chat.completions.create({
       messages: [
         { role: "system", content: systemPrompt },
@@ -168,12 +227,12 @@ Output this EXACT JSON structure (NO PLACEHOLDERS, ALL FIELDS REQUIRED):
       ],
       model: modelName,
       response_format: { type: "json_object" },
-      temperature: 0.3,
-      max_tokens: 3000
+      temperature: 0.5, // Increased for more varied, creative responses
+      max_tokens: 3500 // Increased for more detailed feedback
     });
 
     const analysisTimeoutPromise = new Promise((_, reject) =>
-      setTimeout(() => reject(new Error("Analysis timeout (>30s). Using simplified analysis.")), 30000)
+      setTimeout(() => reject(new Error("Analysis timeout (>60s). Using simplified analysis.")), 60000)
     );
 
     const completion = await Promise.race([
@@ -181,8 +240,13 @@ Output this EXACT JSON structure (NO PLACEHOLDERS, ALL FIELDS REQUIRED):
       analysisTimeoutPromise
     ]) as any;
 
+    console.log('✅ AI analysis completed');
+    
     const content = completion.choices[0]?.message?.content;
-    if (!content) throw new Error("No analysis response from AI");
+    if (!content) {
+      console.error('❌ No content in AI response!');
+      throw new Error("No analysis response from AI");
+    }
 
     console.log('=== RAW AI RESPONSE ===');
     console.log(content);
@@ -202,13 +266,69 @@ Output this EXACT JSON structure (NO PLACEHOLDERS, ALL FIELDS REQUIRED):
         ...seg,
         confidence: (seg.confidence && seg.confidence > 0 && seg.confidence <= 100) 
           ? seg.confidence 
-          : 75 // Default to 75% if missing or invalid
+          : 82 // Default to 82% (encouraging score) if missing or invalid
       }));
       console.log('Ensured all transcript segments have valid confidence scores');
     }
     
+    // Calculate metrics from transcript if missing or incomplete
+    const hasTranscript = parsedResult.transcript && parsedResult.transcript.length > 0;
+    
+    // Initialize metrics if missing
+    if (!parsedResult.metrics) {
+      parsedResult.metrics = {
+        totalSpeakingTime: "0m 0s",
+        actualDuration: "0m 0s",
+        speechPace: 0,
+        wordsSpoken: 0,
+        clarityScore: 0,
+        confidenceScore: 0,
+        fillerWordCount: 0,
+        pauseCount: 0
+      };
+    }
+    
+    // Calculate word count from transcript
+    const totalWords = hasTranscript 
+      ? parsedResult.transcript.reduce((acc, seg) => 
+          acc + seg.original.split(' ').filter(w => w.length > 0).length, 0)
+      : 0;
+    
+    // Calculate speaking time from transcript segments if available
+    let calculatedDuration = 0;
+    if (hasTranscript && data.duration) {
+      calculatedDuration = Math.round(data.duration);
+    }
+    
+    // Calculate speech pace (WPM) if missing
+    if (!parsedResult.metrics.speechPace || parsedResult.metrics.speechPace === 0) {
+      if (totalWords > 0 && calculatedDuration > 0) {
+        const minutes = calculatedDuration / 60;
+        parsedResult.metrics.speechPace = Math.round(totalWords / minutes);
+        console.log(`Calculated speech pace: ${parsedResult.metrics.speechPace} WPM`);
+      }
+    }
+    
+    // Count filler words if missing
+    if (!parsedResult.metrics.fillerWordCount || parsedResult.metrics.fillerWordCount === 0) {
+      if (hasTranscript) {
+        const fillerWords = ['um', 'uh', 'like', 'you know', 'actually', 'basically', 'literally', 'so', 'well', 'hmm', 'ah', 'er'];
+        let fillerCount = 0;
+        parsedResult.transcript.forEach(seg => {
+          const text = seg.original.toLowerCase();
+          fillerWords.forEach(filler => {
+            const regex = new RegExp(`\\b${filler}\\b`, 'gi');
+            const matches = text.match(regex);
+            if (matches) fillerCount += matches.length;
+          });
+        });
+        parsedResult.metrics.fillerWordCount = fillerCount;
+        console.log(`Calculated filler word count: ${fillerCount}`);
+      }
+    }
+    
     // VALIDATION: Ensure confidence and clarity scores are extracted from transcript
-    // If no speech detected, return 0 instead of arbitrary fallback
+    // If no speech detected, return reasonable minimum instead of 0 for valid attempts
     if (parsedResult.metrics) {
       const confidence = parsedResult.metrics.confidenceScore;
       const clarity = parsedResult.metrics.clarityScore;
@@ -234,16 +354,18 @@ Output this EXACT JSON structure (NO PLACEHOLDERS, ALL FIELDS REQUIRED):
           );
         } else {
           // No valid segment scores - estimate from presence of speech
-          // If we have transcript text, assume moderate quality (70%)
+          // If we have transcript text, give encouraging scores (this is practice!)
           const totalWords = parsedResult.transcript.reduce((acc, seg) => 
             acc + seg.original.split(' ').filter(w => w.length > 0).length, 0
           );
           
           if (totalWords > 0) {
-            // Default to moderate scores if speech was detected
-            calculatedConfidence = 70;
-            calculatedClarity = 70;
-            console.log('No segment scores found, defaulting to 70% based on detected speech');
+            // Default to encouraging scores if speech was detected
+            // More words = better score (range: 75-85%)
+            const wordBasedScore = Math.min(85, 75 + Math.min(totalWords / 20, 10));
+            calculatedConfidence = Math.round(wordBasedScore);
+            calculatedClarity = Math.round(wordBasedScore);
+            console.log(`No segment scores found, defaulting to ${wordBasedScore}% based on ${totalWords} words detected`);
           }
         }
       }
@@ -254,9 +376,9 @@ Output this EXACT JSON structure (NO PLACEHOLDERS, ALL FIELDS REQUIRED):
           parsedResult.metrics.confidenceScore = calculatedConfidence;
           console.log(`Confidence calculated from transcript: ${parsedResult.metrics.confidenceScore}%`);
         } else if (hasTranscript) {
-          // Have transcript but no valid scores - use reasonable default
-          parsedResult.metrics.confidenceScore = 70;
-          console.log(`Confidence set to default 70% (speech detected but no segment scores)`);
+          // Have transcript but no valid scores - use encouraging default
+          parsedResult.metrics.confidenceScore = 80;
+          console.log(`Confidence set to default 80% (speech detected but no segment scores)`);
         } else {
           // No speech detected - set to 0
           parsedResult.metrics.confidenceScore = 0;
@@ -270,9 +392,9 @@ Output this EXACT JSON structure (NO PLACEHOLDERS, ALL FIELDS REQUIRED):
           parsedResult.metrics.clarityScore = calculatedClarity;
           console.log(`Clarity calculated from transcript: ${parsedResult.metrics.clarityScore}%`);
         } else if (hasTranscript) {
-          // Have transcript but no valid scores - use reasonable default
-          parsedResult.metrics.clarityScore = 70;
-          console.log(`Clarity set to default 70% (speech detected but no segment scores)`);
+          // Have transcript but no valid scores - use encouraging default
+          parsedResult.metrics.clarityScore = 80;
+          console.log(`Clarity set to default 80% (speech detected but no segment scores)`);
         } else {
           // No speech detected - set to 0
           parsedResult.metrics.clarityScore = 0;
@@ -280,33 +402,194 @@ Output this EXACT JSON structure (NO PLACEHOLDERS, ALL FIELDS REQUIRED):
         }
       }
       
-      // Validate feedback is present
-      if (!parsedResult.feedback || !parsedResult.feedback.summary) {
-        console.warn('Missing or invalid feedback from AI - providing defaults');
+      // Validate feedback is present and NOT generic
+      const isGenericSummary = !parsedResult.feedback?.summary || 
+        parsedResult.feedback.summary.toLowerCase().includes('practice session completed') ||
+        parsedResult.feedback.summary.toLowerCase().includes('session analysis') ||
+        parsedResult.feedback.summary.toLowerCase().includes('you introduced yourself and shared personal information') ||
+        parsedResult.feedback.summary.length < 20;
+      
+      const isGenericStrengths = !parsedResult.feedback?.strengths || 
+        parsedResult.feedback.strengths.length === 0 ||
+        parsedResult.feedback.strengths.some(s => 
+          s.toLowerCase().includes('you completed a practice session') ||
+          s.toLowerCase().includes('attempted') && s.length < 20
+        );
+      
+      if (isGenericSummary || isGenericStrengths) {
+        console.warn('⚠️ AI provided generic feedback - creating SPECIFIC summary from transcript');
+        
+        // Generate better feedback from the transcript
+        let betterSummary = "Speech practice session";
+        let betterStrengths: string[] = [];
+        let betterImprovements: string[] = [];
+        let betterActionItems: string[] = [];
+        
+        if (hasTranscript && parsedResult.transcript.length > 0) {
+          // Extract key topics from what they said
+          const allText = parsedResult.transcript.map(seg => seg.original).join(' ').toLowerCase();
+          const wordCount = totalWords;
+          
+          // Build a SPECIFIC summary by analyzing the transcript content
+          const topics: string[] = [];
+          
+          // Look for specific topics mentioned
+          if (allText.includes('family') || allText.includes('mother') || allText.includes('father') || allText.includes('brother') || allText.includes('sister')) {
+            topics.push('family');
+          }
+          if (allText.includes('work') || allText.includes('job') || allText.includes('office') || allText.includes('career')) {
+            topics.push('work/career');
+          }
+          if (allText.includes('school') || allText.includes('study') || allText.includes('student') || allText.includes('learn')) {
+            topics.push('education');
+          }
+          if (allText.includes('hobby') || allText.includes('hobbies') || allText.includes('cricket') || allText.includes('music') || allText.includes('sport')) {
+            topics.push('hobbies');
+          }
+          if (allText.includes('home') || allText.includes('hometown') || allText.includes('city') || allText.includes('village')) {
+            topics.push('hometown/location');
+          }
+          if (allText.includes('food') || allText.includes('eat') || allText.includes('cook') || allText.includes('restaurant')) {
+            topics.push('food');
+          }
+          if (allText.includes('travel') || allText.includes('trip') || allText.includes('visit')) {
+            topics.push('travel');
+          }
+          if (allText.includes('movie') || allText.includes('film') || allText.includes('watch')) {
+            topics.push('entertainment');
+          }
+          
+          // Create specific summary
+          if (topics.length > 0) {
+            betterSummary = `You discussed ${topics.join(', ')}`;
+            // Add a snippet from the actual transcript to make it more specific
+            const firstSegment = parsedResult.transcript[0].original;
+            if (firstSegment.length > 15) {
+              const preview = firstSegment.length > 60 ? firstSegment.substring(0, 60) + '...' : firstSegment;
+              betterSummary += `. You mentioned: "${preview}"`;
+            }
+          } else {
+            // Use first segment as summary if no topics detected
+            const firstSegment = parsedResult.transcript[0].original;
+            if (firstSegment.length > 15) {
+              const preview = firstSegment.length > 80 ? firstSegment.substring(0, 80) + '...' : firstSegment;
+              betterSummary = `You talked about: "${preview}"`;
+            } else {
+              betterSummary = `You practiced speaking in ${language}`;
+            }
+          }
+          
+          // Generate specific strengths
+          if (totalWords > 50) {
+            betterStrengths.push(`Good effort - you spoke ${totalWords} words during this session`);
+          }
+          if (parsedResult.metrics.confidenceScore && parsedResult.metrics.confidenceScore > 70) {
+            betterStrengths.push("You spoke with decent confidence and flow");
+          }
+          if (parsedResult.transcript.length > 3) {
+            betterStrengths.push(`You maintained continuous speech across ${parsedResult.transcript.length} segments`);
+          }
+          
+          // Generate specific improvements
+          if (parsedResult.metrics.confidenceScore && parsedResult.metrics.confidenceScore < 70) {
+            betterImprovements.push("Work on speaking more fluently with fewer hesitations");
+          }
+          if (parsedResult.metrics.speechPace && parsedResult.metrics.speechPace < 100) {
+            betterImprovements.push("Try to increase your speaking pace to sound more natural");
+          } else if (parsedResult.metrics.speechPace && parsedResult.metrics.speechPace > 180) {
+            betterImprovements.push("Slow down a bit - speaking too fast can reduce clarity");
+          }
+          if (parsedResult.metrics.fillerWordCount && parsedResult.metrics.fillerWordCount > 5) {
+            betterImprovements.push(`Reduce filler words (found ${parsedResult.metrics.fillerWordCount} instances of 'um', 'uh', etc.)`);
+          }
+          
+          // Generate action items
+          betterActionItems.push(`Practice speaking ${language} for 5-10 minutes daily`);
+          betterActionItems.push("Record yourself and listen back to identify areas to improve");
+          if (totalWords < 100) {
+            betterActionItems.push("Try to speak for longer periods to build stamina");
+          }
+        }
+        
+        // Use enhanced feedback if we have any, otherwise use minimal defaults
         parsedResult.feedback = {
-          summary: parsedResult.feedback?.summary || "Practice session completed",
-          strengths: parsedResult.feedback?.strengths?.length > 0 ? parsedResult.feedback.strengths : [
-            "You completed a practice session"
+          summary: betterSummary,
+          strengths: betterStrengths.length > 0 ? betterStrengths : [
+            `You practiced speaking in ${language}`,
+            `You completed a ${Math.floor(calculatedDuration / 60)} minute session`
           ],
-          improvements: parsedResult.feedback?.improvements?.length > 0 ? parsedResult.feedback.improvements : [
-            "Practice speaking more regularly",
-            "Focus on clarity and pace"
+          improvements: betterImprovements.length > 0 ? betterImprovements : [
+            "Speak more regularly to build confidence",
+            "Focus on pronunciation and natural pace"
           ],
-          actionItems: parsedResult.feedback?.actionItems?.length > 0 ? parsedResult.feedback.actionItems : [
-            "Record yourself daily",
-            "Review your sessions for improvement"
+          actionItems: betterActionItems.length > 0 ? betterActionItems : [
+            "Practice daily for 5-10 minutes",
+            "Try describing different topics each time"
           ],
-          closingNote: parsedResult.feedback?.closingNote || "Keep practicing to improve your language skills!"
+          closingNote: `Great job completing this ${language} practice session! ${
+            totalWords > 50 ? `You spoke ${totalWords} words, which shows good effort. ` : ''
+          }Keep practicing regularly and you'll see steady improvement. Each session helps build your confidence and fluency!`
+        };
+        
+        console.log('✅ Enhanced feedback generated from transcript analysis');
+      }
+      
+      // Final validation: Ensure ALL required metrics fields exist with valid values
+      if (!parsedResult.metrics.wordsSpoken || parsedResult.metrics.wordsSpoken === 0) {
+        parsedResult.metrics.wordsSpoken = totalWords;
+      }
+      if (!parsedResult.metrics.pauseCount || parsedResult.metrics.pauseCount === 0) {
+        parsedResult.metrics.pauseCount = parsedResult.transcript?.length || 0;
+      }
+      if (!parsedResult.metrics.totalSpeakingTime) {
+        const duration = calculatedDuration || 0;
+        const mins = Math.floor(duration / 60);
+        const secs = duration % 60;
+        parsedResult.metrics.totalSpeakingTime = `${mins}m ${secs}s`;
+      }
+      if (!parsedResult.metrics.actualDuration) {
+        parsedResult.metrics.actualDuration = parsedResult.metrics.totalSpeakingTime;
+      }
+      
+      console.log('=== FINAL VALIDATED METRICS ===');
+      console.log(JSON.stringify(parsedResult.metrics, null, 2));
+      console.log('===============================');
+      
+      // Final check: Ensure feedback object exists (in case AI didn't provide one at all)
+      if (!parsedResult.feedback) {
+        console.warn('⚠️ No feedback object from AI - creating default feedback');
+        parsedResult.feedback = {
+          summary: `You practiced speaking in ${language}`,
+          strengths: [
+            `You completed a practice session`,
+            `You spoke ${totalWords} words`
+          ],
+          improvements: [
+            "Practice more regularly to build confidence",
+            "Focus on speaking more fluently"
+          ],
+          actionItems: [
+            "Practice daily for 5-10 minutes",
+            "Try recording yourself regularly"
+          ],
+          closingNote: `Keep practicing ${language} regularly and you'll continue to improve!`
         };
       }
     }
 
+    console.log('✅✅✅ ANALYSIS COMPLETE - RETURNING RESULT ✅✅✅');
+    console.log('Transcript segments:', parsedResult.transcript?.length || 0);
+    console.log('Has feedback:', !!parsedResult.feedback);
+    console.log('Has metrics:', !!parsedResult.metrics);
+    
     return parsedResult;
 
   } catch (error) {
-    console.error("Groq Analysis Failed:", error);
+    console.error("❌❌❌ Groq Analysis Failed ❌❌❌");
+    console.error("Error:", error);
     const errorMessage = error instanceof Error ? error.message : 'Unknown error';
     console.error("Error details:", errorMessage);
+    console.error("Stack trace:", error instanceof Error ? error.stack : 'N/A');
     console.error("Returning fallback analysis data...");
     
     // Return fallback session data instead of throwing

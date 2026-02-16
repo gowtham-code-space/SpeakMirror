@@ -8,18 +8,22 @@
 
 ## ✨ Features
 
-### 🎬 Video Recording
+### 🎬 Video Recording & Upload
 - **Camera-based sessions** with live preview
+- **Upload existing videos** for analysis (NEW!)
 - High-quality video capture (1280x720)
-- Professional recording interface
+- Professional dual-mode interface
 - Real-time recording indicators
+- Support for MP4, WebM, MOV formats
+- Automatic audio extraction from uploads
 
 ### 🤖 AI-Powered Analysis
 - Voice recognition and filtering
-- Confidence & clarity scoring
+- **Improved confidence & clarity scoring**
 - Grammar corrections
 - Pronunciation feedback
 - Personalized coaching tips
+- Word-based intelligent scoring
 
 ### 📊 Advanced Statistics
 - **Accurate time tracking** (Indian Standard Time)
@@ -42,6 +46,23 @@
 - 🇪🇸 Spanish
 - 🇫🇷 French
 - 🇨🇳 Mandarin
+- 🇩🇪 German
+
+## 🎯 How It Works
+
+### Record Mode:
+1. Select your language
+2. Click "Start Recording"
+3. Speak naturally
+4. Stop recording
+5. Get instant AI feedback
+
+### Upload Mode (NEW!):
+1. Select your language
+2. Click "Upload Video"
+3. Choose a video file (MP4, WebM, MOV)
+4. Preview and analyze
+5. Get detailed feedback
 
 ## 🚀 Quick Start
 
@@ -55,7 +76,8 @@
 2. **Set environment variables** in `.env.local`:
    ```env
    GROQ_API_KEY=your_groq_api_key_here
-   DEEPGRAM_API_KEY=your_deepgram_key_here (optional)
+  ✨ [Feature Updates](./FEATURE_UPDATES.md) - New features and improvements
+-  DEEPGRAM_API_KEY=your_deepgram_key_here (optional)
    ```
 
 3. **Run the app:**
@@ -96,10 +118,12 @@
 
 ## 🎯 Use Cases
 
-- **Language Learning**: Practice speaking foreign languages
+- **Conversation Analysis**: Upload and analyze recorded conversations (NEW!)
 - **Pronunciation Training**: Get AI feedback on clarity
 - **Public Speaking**: Improve confidence and fluency
-- **Interview Prep**: Practice answering questions
+- **Interview Prep**: Practice and review interview recordings
+- **Accent Reduction**: Track pronunciation improvements
+- **Video Call Review**: Analyze your performance in video meeting
 - **Accent Reduction**: Track pronunciation improvements
 
 ## 🔒 Privacy & Security

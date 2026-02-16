@@ -9,6 +9,8 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@ffmpeg/ffmpeg": "^0.12.10",
+    "@ffmpeg/util": "^0.12.1",
     "firebase": "^12.8.0",
     "groq-sdk": "^0.37.0",
     "html2canvas": "^1.4.1",
