@@ -1,5 +1,5 @@
 import Groq from "groq-sdk";
-import { SessionData } from "../types";
+import { SessionData, WordBuckets } from "../types";
 import { FFmpeg } from "@ffmpeg/ffmpeg";
 import { fetchFile, toBlobURL } from "@ffmpeg/util";
 
@@ -76,20 +76,11 @@ const fmt = (s: number) =>
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-// ─── Liberal score booster ────────────────────────────────────────────────────
-// Shifts scores upward so that average everyday speech lands in the
-// 80-90 range rather than 60-70.  The curve is:
-//   raw ≥ 90  → barely touched  (already great)
-//   raw 70-89 → lifted ~8 pts   (good speech rewarded)
-//   raw 50-69 → lifted ~12 pts  (fair speech not punished harshly)
-//   raw < 50  → lifted ~6 pts   (genuinely poor still stays low)
+// ─── Liberal score booster (REMOVED for fair grading) ─────────────────────────
 const liberalScore = (raw: number): number => {
-  const r = Math.max(0, Math.min(100, raw));
-  if (r >= 90) return Math.min(100, Math.round(r + 2));
-  if (r >= 70) return Math.min(100, Math.round(r + 5));
-  if (r >= 50) return Math.min(100, Math.round(r + 7));
-  return Math.min(100, Math.round(r + 3));
+  return Math.max(0, Math.min(100, raw));
 };
+
 
 // ─────────────────────────────────────────────────────────────────────────────
 // STEP 1 — Split audio blob into 5-minute MP3 chunks using FFmpeg
@@ -121,11 +112,12 @@ const splitAudioIntoChunks = async (
   onProgress?.("Splitting audio into 5-minute chunks…");
 
   // FFmpeg segment muxer — produces chunk_000.mp3, chunk_001.mp3, …
+  // Ensure we transcode to MP3 (-acodec libmp3lame) to avoid container mismatch issues
   await ffmpeg.exec([
     "-i", inputName,
     "-f", "segment",
     "-segment_time", String(CHUNK_DURATION_SEC),
-    "-c", "copy",
+    "-acodec", "libmp3lame",
     "-reset_timestamps", "1",
     "chunk_%03d.mp3",
   ]);
@@ -419,19 +411,8 @@ const generateFeedback = async (
     0
   );
 
-  // Representative sample: first 15 + middle 15 + last 15
-  let sample: RawSegment[];
-  if (total <= 45) {
-    sample = rawSegments;
-  } else {
-    sample = [
-      ...rawSegments.slice(0, 15),
-      ...rawSegments.slice(Math.floor(total / 2) - 7, Math.floor(total / 2) + 8),
-      ...rawSegments.slice(total - 15),
-    ];
-  }
-
-  const sampleText = sample.map((s) => `[${fmt(s.start)}] ${s.text}`).join("\n");
+  // Use full transcript for analysis (Llama 3.3 70b has large context)
+  const fullText = rawSegments.map((s) => s.text).join(" ");
 
   const systemPrompt = `You are an encouraging ${language} speech coach. Return ONLY a JSON object.
 
@@ -440,10 +421,29 @@ const generateFeedback = async (
   "strengths": ["specific strength with an example", "another real strength", "third strength"],
   "improvements": ["specific area from actual speech patterns", "another real improvement"],
   "actionItems": ["concrete exercise", "another actionable task"],
-  "closingNote": "encouraging 2–3 sentences referencing specific content from their speech"
+  "closingNote": "encouraging 2–3 sentences referencing specific content from their speech",
+  "wordBuckets": {
+    "positive": [{"word": "example", "count": 2}],
+    "negative": [{"word": "bad", "count": 1}],
+    "technical": [{"word": "algorithm", "count": 3}],
+    "emotional": [{"word": "happy", "count": 1}],
+    "action": [{"word": "run", "count": 4}],
+    "fillers": [{"word": "um", "count": 10}],
+    "power": [{"word": "innovate", "count": 2}]
+  }
 }
 
-Never use generic phrases like "you completed a practice session" or "you practised speaking".`;
+Analyze the entire text. Group words into these buckets:
+- Positive words
+- Negative words
+- Technical words
+- Emotional words
+- Action verbs
+- Filler words (um, like, actually)
+- Power words (achieve, transform, innovate)
+
+For each word found, provide the "word" and its "count" in the text.
+Never use generic phrases like "you completed a practice session".`;
 
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
@@ -452,13 +452,13 @@ Never use generic phrases like "you completed a practice session" or "you practi
           { role: "system", content: systemPrompt },
           {
             role: "user",
-            content: `Session stats: ${wordCount} words, ~${Math.round(durationSec / 60)} minutes, ${total} segments.\n\nSample transcript:\n${sampleText}`,
+            content: `Session stats: ${wordCount} words, ~${Math.round(durationSec / 60)} minutes, ${total} segments.\n\nTranscript:\n${fullText}`,
           },
         ],
         model: "llama-3.3-70b-versatile",
         response_format: { type: "json_object" },
         temperature: 0.5,
-        max_tokens: 1500,
+        max_tokens: 4000,
       });
 
       const p = JSON.parse(completion.choices[0]?.message?.content || "{}");
@@ -477,6 +477,7 @@ Never use generic phrases like "you completed a practice session" or "you practi
           : ["Record yourself daily for 5 minutes"],
         closingNote:
           p.closingNote || `Great job practising ${language}! Keep going.`,
+        wordBuckets: p.wordBuckets
       };
     } catch (err: any) {
       if (attempt < 2)
@@ -561,7 +562,8 @@ export const analyzeAudioSession = async (
 
     // Feedback
     onProgress?.("Generating personalised feedback…", 91);
-    const feedback = await generateFeedback(rawSegments, language);
+    const feedbackRes = await generateFeedback(rawSegments, language);
+    const { wordBuckets, ...feedback } = feedbackRes; // Destructure wordBuckets
 
     // Metrics — apply liberalScore to the final displayed scores
     const totalWords = transcriptEntries.reduce(
@@ -621,6 +623,7 @@ export const analyzeAudioSession = async (
         pauseCount: rawSegments.length,
       },
       feedback,
+      wordBuckets,
     };
   } catch (error: any) {
     console.error("❌ Analysis failed:", error);
@@ -680,8 +683,11 @@ Output ONLY valid JSON:
   "writingErrors": [{ "errorText":"...", "correction":"...", "explanation":"Brief rule (max 10 words)", "severity":"minor"|"moderate"|"major", "startIndex":0, "endIndex":0, "category":"Grammar"|"Spelling"|"Punctuation" }],
   "correctedText": "...",
   "metrics": { "wordsSpoken":0, "sentenceCount":0, "grammarScore":85, "vocabularyScore":80, "coherenceScore":90, "totalSpeakingTime":"N/A", "actualDuration":"N/A", "speechPace":0, "clarityScore":0, "confidenceScore":0, "fillerWordCount":0, "pauseCount":0 },
-  "feedback": { "summary":"...", "strengths":[], "improvements":[], "actionItems":[], "closingNote":"..." }
-}`,
+  "feedback": { "summary":"...", "strengths":[], "improvements":[], "actionItems":[], "closingNote":"..." },
+  "wordBuckets": { "positive": [{"word":"good","count":1}], "negative": [], "technical": [], "emotional": [], "action": [], "fillers": [], "power": [] }
+}
+
+Also categorize words from the text into the word buckets with their counts.`,
           },
           {
             role: "user",
@@ -770,6 +776,7 @@ Output ONLY valid JSON:
         actionItems: [],
         closingNote: "Keep practising!",
       },
+      wordBuckets: parsed.wordBuckets
     };
   } catch {
     const wordCount =

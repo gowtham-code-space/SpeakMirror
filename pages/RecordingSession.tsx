@@ -191,6 +191,7 @@ const RecordingSession: React.FC<RecordingSessionProps> = ({
           summary: 'Analysis failed', strengths: [], improvements: [],
           actionItems: [], closingNote: '',
         },
+        wordBuckets: aiResults.wordBuckets,
       };
 
       await saveSession(newSession, uploadedVideo);
@@ -355,6 +356,7 @@ const RecordingSession: React.FC<RecordingSessionProps> = ({
           summary: 'Analysis failed', strengths: [], improvements: [],
           actionItems: [], closingNote: '',
         },
+        wordBuckets: aiResults.wordBuckets,
       };
 
       await saveSession(newSession, videoBlob);

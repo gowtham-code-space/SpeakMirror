@@ -205,6 +205,43 @@ const Dashboard: React.FC<DashboardProps> = ({ user, setView, onSelectSession })
     return { totalSessions, avgConfidence, avgClarity, totalMinutes, totalHours, timeLabel, totalWords, currentStreak };
   }, [filteredSessions, sessions]);
 
+  // Calculate Aggregated Word Buckets from filtered sessions
+  const aggregatedBuckets = useMemo(() => {
+    const buckets = {
+      positive: {} as Record<string, number>,
+      negative: {} as Record<string, number>,
+      technical: {} as Record<string, number>,
+      emotional: {} as Record<string, number>,
+      action: {} as Record<string, number>,
+      fillers: {} as Record<string, number>,
+      power: {} as Record<string, number>,
+    };
+
+    filteredSessions.forEach(session => {
+      if (session.wordBuckets) {
+        Object.entries(session.wordBuckets).forEach(([category, items]) => {
+          // Normalize category key to match our local buckets keys (lowercase)
+          const catKey = category.toLowerCase() as keyof typeof buckets;
+          if (buckets[catKey] && Array.isArray(items)) {
+            items.forEach(item => {
+              const word = item.word.toLowerCase();
+              buckets[catKey][word] = (buckets[catKey][word] || 0) + item.count;
+            });
+          }
+        });
+      }
+    });
+
+    // Convert to sorted arrays (top 10 per category)
+    return Object.entries(buckets).reduce((acc, [category, wordMap]) => {
+      acc[category as keyof typeof buckets] = Object.entries(wordMap)
+        .map(([word, count]) => ({ word, count }))
+        .sort((a, b) => b.count - a.count)
+        .slice(0, 10);
+      return acc;
+    }, {} as Record<keyof typeof buckets, { word: string; count: number }[]>);
+  }, [filteredSessions]);
+
   // Format date in IST
   const formatDateIST = (dateStr: string) => {
     const date = new Date(dateStr);
@@ -305,6 +342,51 @@ const Dashboard: React.FC<DashboardProps> = ({ user, setView, onSelectSession })
              dateFilter === 'year' ? 'This year' :
              'In range'}
           </p>
+        </div>
+      </div>
+
+      
+      {/* Word Buckets Widget */}
+      <div className="bg-white rounded-3xl p-6 lg:p-8 shadow-xl border border-slate-100">
+        <h2 className="text-2xl font-bold text-slate-900 mb-6 flex items-center gap-2">
+          <span className="text-3xl">📊</span> Word Analysis
+          <span className="text-xs bg-indigo-100 text-indigo-700 px-3 py-1 rounded-full font-bold ml-2">
+            From {filteredSessions.length} {filteredSessions.length === 1 ? 'session' : 'sessions'}
+          </span>
+        </h2>
+        
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-6">
+          {[
+            { key: 'positive', label: 'Positive Words', icon: '🟢', bg: 'bg-emerald-50', border: 'border-emerald-200', titleColor: 'text-emerald-900', badgeBg: 'bg-emerald-100', badgeText: 'text-emerald-800' },
+            { key: 'negative', label: 'Negative Words', icon: '🔴', bg: 'bg-rose-50', border: 'border-rose-200', titleColor: 'text-rose-900', badgeBg: 'bg-rose-100', badgeText: 'text-rose-800' },
+            { key: 'technical', label: 'Technical Terms', icon: '🧠', bg: 'bg-blue-50', border: 'border-blue-200', titleColor: 'text-blue-900', badgeBg: 'bg-blue-100', badgeText: 'text-blue-800' },
+            { key: 'emotional', label: 'Emotional Words', icon: '😊', bg: 'bg-pink-50', border: 'border-pink-200', titleColor: 'text-pink-900', badgeBg: 'bg-pink-100', badgeText: 'text-pink-800' },
+            { key: 'action', label: 'Action Verbs', icon: '⚡', bg: 'bg-amber-50', border: 'border-amber-200', titleColor: 'text-amber-900', badgeBg: 'bg-amber-100', badgeText: 'text-amber-800' },
+            { key: 'fillers', label: 'Filler Words', icon: '🗣️', bg: 'bg-slate-100', border: 'border-slate-200', titleColor: 'text-slate-900', badgeBg: 'bg-slate-200', badgeText: 'text-slate-800' },
+            { key: 'power', label: 'Power Words', icon: '📈', bg: 'bg-violet-50', border: 'border-violet-200', titleColor: 'text-violet-900', badgeBg: 'bg-violet-100', badgeText: 'text-violet-800' },
+          ].map((cat) => {
+            const words = aggregatedBuckets[cat.key as keyof typeof aggregatedBuckets] || [];
+            return (
+              <div key={cat.key} className={`rounded-2xl border ${cat.bg} ${cat.border} p-5 hover:shadow-lg transition-all duration-300 hover:-translate-y-1`}>
+                <div className="flex items-center gap-3 mb-4 border-b border-black/5 pb-3">
+                  <span className="text-2xl">{cat.icon}</span>
+                  <h3 className={`font-bold ${cat.titleColor} text-lg`}>{cat.label}</h3>
+                </div>
+                {words.length > 0 ? (
+                  <div className="flex flex-wrap gap-2">
+                    {words.map((w, i) => (
+                      <span key={i} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-semibold bg-white border border-black/5 shadow-sm text-slate-700 group cursor-default hover:bg-white/80 transition-colors">
+                        {w.word}
+                        <span className={`${cat.badgeBg} ${cat.badgeText} text-xs px-1.5 py-0.5 rounded-md font-bold ml-1`}>x{w.count}</span>
+                      </span>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-sm text-slate-400 italic py-2">No words found yet</p>
+                )}
+              </div>
+            );
+          })}
         </div>
       </div>
 

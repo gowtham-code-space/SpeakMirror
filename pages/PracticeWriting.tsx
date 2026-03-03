@@ -150,7 +150,8 @@ const PracticeWriting: React.FC<PracticeWritingProps> = ({ onViewSession }) => {
           improvements: [],
           actionItems: [],
           closingNote: ''
-        }
+        },
+        wordBuckets: analysisResult.wordBuckets
       };
 
       // Save session

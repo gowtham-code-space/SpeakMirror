@@ -40,6 +40,21 @@ export interface SessionFeedback {
   closingNote: string;
 }
 
+export interface WordBucketItem {
+  word: string;
+  count: number;
+}
+
+export interface WordBuckets {
+  positive: WordBucketItem[];
+  negative: WordBucketItem[];
+  technical: WordBucketItem[];
+  emotional: WordBucketItem[];
+  action: WordBucketItem[];
+  fillers: WordBucketItem[];
+  power: WordBucketItem[];
+}
+
 export interface SessionData {
   id: string;
   date: string;
@@ -57,6 +72,7 @@ export interface SessionData {
   transcript: TranscriptSegment[];
   metrics: SessionMetrics;
   feedback: SessionFeedback;
+  wordBuckets?: WordBuckets;
 }
 
 export interface UserProfile {
